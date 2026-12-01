@@ -39,3 +39,16 @@ test('per-line uploads are preserved on RPC retries and oversized attachments ne
  assert.equal(uploads.length,2);assert.notEqual(calls[0].p_lines[0].attachment_path,calls[0].p_lines[1].attachment_path);assert.deepEqual(calls[0],calls[1]);
  Object.defineProperty(inputs[1],'files',{value:[{name:'big.pdf',size:11*1024*1024}]});await w.testRequest.sendGroupedRequest(form);assert.equal(calls.length,2);assert.match(form.textContent,/groter dan 10 MB/);
 });
+
+test('SketchUp attachments upload and submit the order with their file reference',async t=>{
+ const calls=[],uploads=[],w=portal(t,async(name,args)=>{calls.push(args);return {error:null}}),d=w.document;
+ w.RALAB_REQUEST_CLIENT.storage={from:bucket=>{assert.equal(bucket,'portal-files');return{upload:async(path,file,options)=>{uploads.push({path,name:file.name,options});return{error:null}}}}};
+ const form=d.querySelector('#productRequestForm');fill(form.querySelector('fieldset'),'Leaf steen',25);
+ const input=form.querySelector('[name=attachment]');assert.match(input.accept,/\.skp/);
+ Object.defineProperty(input,'files',{value:[{name:'LEAF3D v0.SKP',size:1024,type:'application/vnd.sketchup.skp'}]});
+ await w.testRequest.sendGroupedRequest(form);
+ assert.equal(uploads.length,1);assert.equal(uploads[0].options.contentType,'application/vnd.sketchup.skp');assert.equal(uploads[0].options.upsert,false);
+ assert.equal(calls.length,1);assert.equal(calls[0].p_lines[0].quantity,25);assert.equal(calls[0].p_lines[0].attachment_path,uploads[0].path);assert.match(uploads[0].path,/LEAF3D_v0\.SKP$/);
+ assert.match(d.getElementById('portalMain').textContent,/Bestelaanvraag ontvangen/);
+ assert.equal(w.RALAB_REQUEST_LINES.uploadOptions({name:'drawing.pdf',type:'application/pdf'}).contentType,'application/pdf');
+});
