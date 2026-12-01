@@ -68,3 +68,15 @@ test('acceptance captures one customer PO and separate requested/confirmed dates
 test('failed acceptance retains entered PO and both dates for retry',async t=>{
  const f=fixture(t,{rpc:async()=>({error:{message:'Offline'}})});f.open();f.change('[data-accept-reference]','PO retry');f.change('[data-accept-requested]','2026-12-01');f.change('[data-accept-confirmed]','2026-12-20');f.el('[data-accept-submit]').click();await f.wait();assert.equal(f.el('[data-accept-reference]').value,'PO retry');assert.equal(f.el('[data-accept-requested]').value,'2026-12-01');assert.equal(f.el('[data-accept-confirmed]').value,'2026-12-20');assert.equal(f.w.state.orders.length,0);
 });
+
+test('online acceptance uses the exact saved quote and retains 12-piece agreement choices on a real later conflict',async t=>{
+ let request;const f=fixture(t,{rpc:async(name,args)=>{request=args;return{error:{message:'De offerte is intussen gewijzigd'}}}});
+ const saved={...structuredClone(quote),qty:25,saleUnit:225,adjustmentPct:0,costUnit:null,ops:[],customerSnapshot:{company:'Tigermoth'},priceTiers:[{qty:10,saleUnit:233.13},{qty:25,saleUnit:225}]};
+ Object.assign(f.w.state.quotes[0],{saleUnit:999,costUnit:0,customerReference:'Local unsaved value'});const localBefore=JSON.stringify(f.w.state.quotes);
+ f.w.supabaseClient.from=table=>{assert.equal(table,'planner_shared_state');return{select(){return this},eq(){return this},maybeSingle:async()=>({data:{data:{quotes:[saved]}}})}};
+ await f.open();assert.equal(f.el('[data-accept-tier]').value,'25');assert.match(f.el('[data-accept-price]').textContent,/225,00/);f.change('[data-accept-qty]','12');f.el('[data-accept-confirm]').checked=true;f.el('[data-accept-confirm]').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.change('[data-accept-reason]','54');
+ f.el('[data-accept-submit]').click();await f.wait();assert.deepEqual(JSON.parse(JSON.stringify(request.p_expected_lines)),[saved]);assert.equal(request.p_choices[0].qty,12);assert.equal(JSON.stringify(f.w.state.quotes),localBefore);assert.match(f.el('[data-accept-error]').textContent,/intussen gewijzigd/);assert.equal(f.el('[data-accept-qty]').value,'12');
+});
+test('failed saved-quote retrieval cannot fall back to accepting a stale browser quote',async t=>{
+ let calls=0;const f=fixture(t,{rpc:async()=>{calls++;return{}}});f.w.supabaseClient.from=()=>({select(){return this},eq(){return this},maybeSingle:async()=>({error:{message:'Offline'}})});await f.open();assert.equal(f.el('[data-accept-submit]'),null);assert.match(f.el('[role=alert]').textContent,/Offline/);assert.equal(calls,0);
+});

@@ -3,7 +3,7 @@
 const S=()=>{try{return state}catch(_){return null}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n);
-let session=null,busy=false;
+let session=null,busy=false,opening=false;
 async function confirmedRequest(request){
  let timer;
  try{return await Promise.race([request,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('De database reageert niet op tijd. De order kan al zijn aangemaakt. Probeer opnieuw met dezelfde keuzes; een bestaande order wordt niet verdubbeld.')),30000)})]);}
@@ -17,8 +17,21 @@ function tiers(q){
  return all.filter(t=>Number.isSafeInteger(Number(t.qty))&&Number(t.qty)>0&&Number.isFinite(Number(t.saleUnit))&&Number(t.saleUnit)>=0).sort((a,b)=>Number(a.qty)-Number(b.qty));
 }
 function open(no){
- if(busy)return;
- const lines=(S()?.quotes||[]).filter(q=>(q.quoteNo||q.orderNo)===no).slice().sort((a,b)=>(a.lineNo||0)-(b.lineNo||0));
+ if(busy||opening)return;
+ const db=typeof supabaseClient!=='undefined'?supabaseClient:null;
+ if(!db?.from)return renderAcceptance(no,(S()?.quotes||[]).filter(q=>(q.quoteNo||q.orderNo)===no));
+ opening=true;session=null;
+ showModal('<div class="modalhead"><h3>Offerte '+esc(no)+' accepteren</h3></div><div class="modalbody"><p role="status">Opgeslagen offerte ophalen…</p></div>');
+ const workspace=typeof WORKSPACE_ID==='undefined'?'ralabaster':WORKSPACE_ID;
+ return confirmedRequest(db.from('planner_shared_state').select('data').eq('workspace_id',workspace).maybeSingle()).then(result=>{
+  if(result.error)throw Error(result.error.message);
+  const lines=(result.data?.data?.quotes||[]).filter(q=>(q.quoteNo||q.orderNo)===no);
+  if(!lines.length)throw Error('De opgeslagen offerte is niet gevonden.');
+  renderAcceptance(no,lines);
+ }).catch(error=>{showModal('<div class="modalhead"><h3>Offerte '+esc(no)+'</h3></div><div class="modalbody"><p role="alert">De opgeslagen offerte kon niet worden geladen: '+esc(error.message||String(error))+'</p></div><div class="modalfoot"><button class="btn" data-accept-cancel>Terug naar offerte</button></div>');session={no,lines:[]};}).finally(()=>{opening=false});
+}
+function renderAcceptance(no,sourceLines){
+ const lines=sourceLines.slice().sort((a,b)=>(a.lineNo||0)-(b.lineNo||0));
  if(!lines.length)return;
  if(lines.some(q=>q.orderId)||(S().orders||[]).some(o=>o.sourceQuoteNo===no))return alert('Deze offerte is al aan een order gekoppeld. Open die order om de staffel te wijzigen.');
  session={no,lines:structuredClone(lines)};
