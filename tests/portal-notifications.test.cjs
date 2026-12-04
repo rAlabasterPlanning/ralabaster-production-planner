@@ -5,6 +5,8 @@ function fixture(options={}){
  const fetcher=async(url,o={})=>{
   if(url.endsWith('/accounts'))return Response.json({items:[{id:'mail',type:'MAIL',name:'info@ralabaster.com',sources:[{status:options.disconnected?'ERROR':'OK'}]}]});
   if(url.endsWith('/emails')){events.push('send');sends.push(Object.fromEntries(o.body));if(options.timeout)throw Error('timeout');return Response.json(options.missingRef?{}:{provider_id:'provider-message'});}
+  if(url.endsWith('/portal-notification-files'))return Response.json(options.attachment?[{name:'drawing.pdf',url:'https://gspqapzowtktdobltkcl.supabase.co/storage/v1/object/sign/portal-files/customer/drawing.pdf?token=test'}]:[]);
+  if(String(url).includes('/storage/v1/object/sign/'))return new Response('PDF bytes',{headers:{'content-type':'application/pdf'}});
   if(url.endsWith('/claim_portal_notification')){events.push('claim');if(claimed)return Response.json(null);claimed=true;return Response.json({id:'job',source:options.checkout?'portal_order':'portal',row:{id:'request',request_type:'quote',product_name:'Lamp',description:'Met brons',quantity:25},customer:{company_name:'Klant'}});}
   if(url.endsWith('/portal_notification_result')){const b=JSON.parse(o.body);events.push(b.p_status);if(options.writeError&&b.p_status==='accepted')throw Error('database timeout');return Response.json(true);}
   throw Error('Unexpected request');
@@ -13,7 +15,21 @@ function fixture(options={}){
 test('one internal notification, durable sending state before mail and reference persisted',async()=>{
  const {run}=await import('../api/portal-notifications.mjs'),f=fixture();assert.deepEqual(await run(c,f.fetcher),{processed:1,accepted:1});
  assert.deepEqual(f.events,['claim','sending','send','accepted','claim']);assert.equal(f.sends.length,1);
- assert.deepEqual(JSON.parse(f.sends[0].to),[{identifier:'info@ralabaster.com'}]);assert.match(f.sends[0].custom_headers,/Reply-To/);assert.match(f.sends[0].from,/rAlabaster Factory NL/);assert.equal(f.sends[0].tracking_options,undefined);
+ assert.deepEqual(JSON.parse(f.sends[0].to),[{identifier:'info@ralabaster.com'}]);assert.match(f.sends[0].custom_headers,/Reply-To/);assert.match(f.sends[0].from,/rAlabaster Factory NL/);assert.deepEqual(JSON.parse(f.sends[0].tracking_options),{opens:false,links:false});assert.match(f.sends[0].body,/<h1/);
+});
+test('HTML uses one fluid column, readable labels and escaped multiline customer text',async()=>{
+ const {message}=await import('../api/portal-notifications.mjs');const m=message('portal',{id:'r',product_name:'Lamp <script>',quantity:3,notes:'Regel 1\nRegel 2 <img src=x>'},{company_name:'Klant & Co'},{files:[{name:'tekening.pdf'}],issues:[]});
+ for(const str of ['max-width:600px','width="100%"','name="viewport"','font-size:16px','Klantgegevens','Aanvraaggegevens','Opmerkingen van de klant','tekening.pdf','Regel 1<br>Regel 2 &lt;img'])assert.ok(m.html.includes(str),str);
+ assert.ok(!m.html.includes('<script>'));assert.ok(!m.html.includes('<img src=x>'));
+});
+test('private file preparation deduplicates via server list, downloads actual bytes and rejects foreign URLs',async()=>{
+ const {prepareAttachments}=await import('../api/portal-notifications.mjs');const url='https://gspqapzowtktdobltkcl.supabase.co/storage/v1/object/sign/portal-files/customer/file.pdf?token=test';let downloads=0;
+ const fetcher=async(u)=>{if(String(u).includes('/functions/'))return Response.json([{name:'drawing.pdf',url},{name:'unsafe.pdf',url:'https://attacker.example/file'}]);downloads++;return new Response('PDF bytes',{headers:{'content-type':'application/pdf'}})};
+ const r=await prepareAttachments(c,{id:'j'},fetcher);assert.equal(r.files.length,1);assert.equal(await r.files[0].blob.text(),'PDF bytes');assert.equal(r.files[0].name,'drawing.pdf');assert.equal(downloads,1);assert.match(r.issues[0],/unsafe.pdf/);
+});
+test('worker sends real multipart attachment bytes, not just filenames or links',async()=>{
+ const {run}=await import('../api/portal-notifications.mjs'),f=fixture({attachment:true});await run(c,f.fetcher);
+ assert.equal(f.sends[0].attachments.name,'drawing.pdf');assert.equal(await f.sends[0].attachments.text(),'PDF bytes');assert.match(f.sends[0].body,/drawing.pdf/);
 });
 test('uncertain send or failed acceptance persistence is never automatically retried',async()=>{
  const {run}=await import('../api/portal-notifications.mjs');for(const opts of [{timeout:true},{writeError:true},{missingRef:true}]){const f=fixture(opts);await run(c,f.fetcher);assert.equal(f.sends.length,1);assert.ok(f.events.includes('needs_review'));}

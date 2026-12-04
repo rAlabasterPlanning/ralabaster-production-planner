@@ -12,11 +12,16 @@ export function settings(env=process.env){
  return c;
 }
 function authorized(req,secret){const a=Buffer.from(req.headers.authorization||''),b=Buffer.from(`Bearer ${secret||''}`);return !!secret&&a.length===b.length&&timingSafeEqual(a,b)}
-export function message(source,row,customer={}){
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const multiline=v=>esc(v).replace(/\r?\n/g,'<br>');
+const euro=v=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(Number(v));
+const label=(name,value)=>`<p style="margin:0 0 12px;font-size:16px;line-height:1.55;overflow-wrap:anywhere;word-break:break-word"><span style="color:#61706b;font-size:13px">${esc(name)}</span><br><strong style="font-weight:600">${multiline(value||'Niet opgegeven')}</strong></p>`;
+export function message(source,row,customer={},attachments={files:[],issues:[]}){
  const kind=source==='portal_order'||row.request_type==='order'?'bestelaanvraag':'offerteaanvraag';
  const lines=Array.isArray(row.product_lines)&&row.product_lines.length?row.product_lines:[row];
  const created=row.created_at?new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',dateStyle:'long',timeStyle:'short'}).format(new Date(row.created_at)):'';
- return {subject:`Nieuwe ${kind} · ${String(customer.company_name||'Klant').replace(/[\r\n]/g,' ').slice(0,150)}`,text:[
+ const subject=`Nieuwe ${kind} · ${String(customer.company_name||'Klant').replace(/[\r\n]/g,' ').slice(0,150)}`;
+ const text=[
  `Er is een nieuwe ${kind} ontvangen via het klantportaal.`,
  `Bedrijf: ${customer.company_name||'Onbekend'}\nContact: ${customer.contact_name||'Niet opgegeven'}\nE-mail: ${customer.email||'Niet opgegeven'}`,
  `Aanvraag: ${row.order_no||row.id}${created?'\nOntvangen: '+created+' (Europe/Amsterdam)':''}`,
@@ -25,7 +30,29 @@ export function message(source,row,customer={}){
  row.notes?'Bestelopmerking: '+row.notes:'',row.customer_message?'Klantopmerking: '+row.customer_message:'',
  'Bekijk en behandel de aanvraag in de planner → Nieuwe aanvragen / Bestellingen.\nhttps://ralabasterplanner.vercel.app/',
  'Dit is een interne ontvangstmelding. Prijs, maakbaarheid en leverdatum moeten nog worden bevestigd.'
- ].filter(Boolean).join('\n\n')};
+ ].filter(Boolean).join('\n\n');
+ const block=(title,body)=>`<tr><td style="padding:0 20px 20px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dfe6e2;border-radius:8px;background:#ffffff"><tr><td style="padding:20px"><h2 style="margin:0 0 16px;font-size:19px;color:#183c32">${esc(title)}</h2>${body}</td></tr></table></td></tr>`;
+ const html=`<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head><body style="margin:0;padding:0;background:#f2f5f3;color:#202b27;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:16px 8px"><!--[if mso]><table role="presentation" width="600"><tr><td><![endif]--><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#f2f5f3;table-layout:fixed"><tr><td style="padding:24px 20px;background:#173c31;color:#ffffff;border-radius:8px"><p style="margin:0 0 10px;font-size:13px;letter-spacing:1px">rAlabaster Factory NL</p><h1 style="margin:0 0 12px;font-size:25px;line-height:1.25">Nieuwe ${esc(kind)}</h1><p style="margin:0;font-size:17px;line-height:1.5">${esc(customer.company_name||'Klant')}<br><span style="font-size:14px">${esc(row.order_no||row.id)}</span></p></td></tr><tr><td height="20"></td></tr>${block('Klantgegevens',label('Bedrijf',customer.company_name)+label('Contactpersoon',customer.contact_name)+label('E-mailadres',customer.email))}${block('Aanvraaggegevens',label('Referentie / PO',row.customer_reference)+label('Gewenste leverdatum',row.requested_delivery_date)+label('Ontvangen',created?created+' · Nederlandse tijd':''))}${lines.map((l,i)=>block('Product '+(i+1)+' · '+(l.product_name||l.description||'Product'),label('Aantal',String(l.quantity??'Niet opgegeven')+' '+(l.unit||'stuks'))+(l.product_name&&l.description?label('Omschrijving',l.description):'')+(l.dimensions?label('Afmetingen',l.dimensions):'')+(l.material?label('Materiaal / afwerking',l.material):'')+(l.unit_price!=null?label('Prijs per stuk',euro(l.unit_price)):'')+(l.line_total!=null?label('Regeltotaal',euro(l.line_total)):''))).join('')}${row.notes||row.customer_message?block('Opmerkingen van de klant',`<p style="margin:0;font-size:16px;line-height:1.65;overflow-wrap:anywhere">${multiline([row.notes,row.customer_message].filter(Boolean).join('\n\n'))}</p>`):''}${block('Bijlagen',attachments.files.length?`<p style="font-size:16px;line-height:1.5;margin:0 0 12px">${attachments.files.length} bestand(en) meegestuurd met deze e-mail:</p><ul style="padding-left:20px;margin:0;font-size:16px;line-height:1.7;overflow-wrap:anywhere">${attachments.files.map(f=>'<li>'+esc(f.name)+'</li>').join('')}</ul>`:'<p style="margin:0;font-size:16px;line-height:1.5">Geen bijlagen meegestuurd.</p>')}${attachments.issues.length?block('Let op: niet meegestuurde bijlagen',`<p style="font-size:16px;line-height:1.6;margin:0">${attachments.issues.map(multiline).join('<br>')}<br>Open de aanvraag in de planner om de bestanden te bekijken.</p>`):''}<tr><td style="padding:0 20px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#176657" style="border-radius:6px"><a href="https://ralabasterplanner.vercel.app/" style="display:block;padding:16px 12px;color:#ffffff;font-size:17px;font-weight:bold;text-decoration:none">Open de planner</a></td></tr></table><p style="margin:16px 0 0;font-size:13px;color:#61706b;line-height:1.6">Interne ontvangstmelding · Prijs, maakbaarheid en leverdatum moeten nog worden bevestigd.</p></td></tr></table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>`;
+ return {subject,text,html};
+}
+export async function prepareAttachments(c,job,fetcher=fetch){
+ const result={files:[],issues:[]};let used=0;const limit=25*1024*1024;
+ try{
+  const signed=await fetcher(`${SUPABASE_URL}/functions/v1/portal-notification-files`,{method:'POST',headers:{authorization:`Bearer ${c.token}`,'content-type':'application/json'},body:JSON.stringify({p_id:job.id}),redirect:'error',signal:AbortSignal.timeout(20000)});
+  if(!signed.ok)throw Error('Bestanden tijdelijk niet beschikbaar');
+  const items=await signed.json();if(!Array.isArray(items))throw Error('Ongeldige bestandenlijst');
+  for(const item of items){
+   const name=String(item.name||'bijlage').split(/[\\/]/).pop().replace(/[\r\n\x00]/g,'').slice(0,200);
+   try{
+    const url=new URL(item.url);if(url.origin!==SUPABASE_URL||!/^\/storage\/v1\/object\/sign\/(portal-files|product-documents)\//.test(url.pathname))throw Error('Ongeldig bestandsadres');
+    const r=await fetcher(url.href,{redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok||!r.body)throw Error('Bestand kon niet worden opgehaald');
+    const reader=r.body.getReader(),chunks=[];let size=0;
+    while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(used+size>limit){await reader.cancel();throw Error('Bestand past niet binnen de e-maillimiet van 25 MB')}chunks.push(value)}
+    used+=size;result.files.push({name,blob:new Blob(chunks,{type:r.headers.get('content-type')||'application/octet-stream'})});
+   }catch(e){result.issues.push(name+': '+e.message)}
+  }
+ }catch{result.issues.push('Bijlagen konden niet worden opgehaald. De aanvraag is wel ontvangen.')}
+ return result;
 }
 export async function verifyAccount(c,fetcher=fetch){
  const r=await fetcher(`${c.dsn}/api/v1/accounts`,{headers:{'X-API-KEY':c.key},redirect:'error',signal:AbortSignal.timeout(20000)});
@@ -44,10 +71,12 @@ export async function run(c,fetcher=fetch){
   let sending=false;
   try{
    if(!job.row||!['portal','portal_order'].includes(job.source))throw Error('Invalid notification request');
-   const m=message(job.source,job.row,job.customer);
+   const attachments=await prepareAttachments(c,job,fetcher);
+   const m=message(job.source,job.row,job.customer,attachments);
    await update(job.id,'sending');sending=true;
    const form=new FormData();
-   for(const [k,v] of Object.entries({account_id:account,from:JSON.stringify({display_name:displayName,identifier:address}),to:JSON.stringify([{identifier:address}]),subject:m.subject,body:m.text,custom_headers:JSON.stringify([{name:'Reply-To',value:`${displayName} <${address}>`}])}))form.set(k,v);
+   for(const [k,v] of Object.entries({account_id:account,from:JSON.stringify({display_name:displayName,identifier:address}),to:JSON.stringify([{identifier:address}]),subject:m.subject,body:m.html,tracking_options:JSON.stringify({opens:false,links:false}),custom_headers:JSON.stringify([{name:'Reply-To',value:`${displayName} <${address}>`}])}))form.set(k,v);
+   for(const file of attachments.files)form.append('attachments',file.blob,file.name);
    const sent=await fetcher(`${c.dsn}/api/v1/emails`,{method:'POST',headers:{'X-API-KEY':c.key},body:form,redirect:'error',signal:AbortSignal.timeout(20000)});
    if(!sent.ok)throw Error(`Unipile send ${sent.status}`);
    const data=await sent.json(),ref=data.provider_id;
