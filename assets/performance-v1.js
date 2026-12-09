@@ -265,6 +265,23 @@
     return repaired;
   }
 
+  async function repairTaskOrderVisibility(rows){
+    const ids=[...new Set(rows.filter(r=>!r.deleted).map(r=>r.order_id))];
+    if(!ids.length)return 0;
+    const {data,error}=await supabaseClient.from('planner_orders_v2').select('order_id,active,deleted').eq('workspace_id',WORKSPACE_ID).in('order_id',ids);
+    if(error)throw error;
+    const parents=new Map((data||[]).map(o=>[o.order_id,o]));let repaired=0;
+    for(const row of rows){
+      const parent=parents.get(row.order_id);if(!parent||row.deleted)continue;
+      // The order write can be corrected by the server (for example an open
+      // backorder), after task rows were already collected from the snapshot.
+      // Only reconcile derived visibility; retain every pending task edit.
+      const active=parent.active===true&&!parent.deleted;
+      if(row.order_active!==active){row.order_active=active;repaired++;}
+    }
+    return repaired;
+  }
+
   async function upsertChunks(table,rows,returnRows=false){
     const clean=uniqueRows(table,rows);
     const conflict=table==='planner_tasks_v2'?'workspace_id,task_id':'workspace_id,order_id';
@@ -273,6 +290,9 @@
       const chunk=clean.slice(i,i+50);let request=supabaseClient.from(table).upsert(chunk,{onConflict:conflict}),{data,error}=await(returnRows?request.select('data'):request);
       if(error&&table==='planner_orders_v2'&&/Er staat nog een backorder open/.test(error.message||'')){if(await repairBackorderClosures(chunk)){request=supabaseClient.from(table).upsert(chunk,{onConflict:conflict});({data,error}=await(returnRows?request.select('data'):request));}}
       if(error&&table==='planner_orders_v2'&&/Er staat nog een backorder open/.test(error.message||'')&&chunk.length>1){const accepted=[],failures=[];for(const row of chunk){try{accepted.push(...await upsertChunks(table,[row],returnRows))}catch(e){failures.push((row.order_no||row.order_id)+': '+e.message)}}if(failures.length)throw new Error('Overige orders zijn verwerkt. Controleer deze order(s): '+failures.join('; '));saved.push(...accepted);continue;}
+      if(error&&table==='planner_tasks_v2'&&/Active order tasks cannot be hidden by a partial local snapshot/.test(error.message||'')&&await repairTaskOrderVisibility(chunk)){
+        request=supabaseClient.from(table).upsert(chunk,{onConflict:conflict});({data,error}=await(returnRows?request.select('data'):request));
+      }
       if(error){throw new Error(`${table} (${chunk.length} records): ${error.message||'opslaan mislukt'}${error.code?' ['+error.code+']':''}`)}
       if(returnRows&&data)saved.push(...data);
       await yieldUI();
@@ -352,7 +372,12 @@
     if(!rows.length)return true;
     const controller=new AbortController();let timer;
     try{
-      const request=supabaseClient.from('planner_tasks_v2').upsert(rows,{onConflict:'workspace_id,task_id'}).select('task_id,data').abortSignal(controller.signal);
+      const request=(async()=>{
+        const write=()=>supabaseClient.from('planner_tasks_v2').upsert(rows,{onConflict:'workspace_id,task_id'}).select('task_id,data').abortSignal(controller.signal);
+        let result=await write();
+        if(result.error&&/Active order tasks cannot be hidden by a partial local snapshot/.test(result.error.message||'')&&await repairTaskOrderVisibility(rows))result=await write();
+        return result;
+      })();
       const result=await Promise.race([request,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('Online bevestiging duurt te lang. Je keuze blijft lokaal bewaard; controleer de opgeslagen stand voordat je opnieuw probeert.'));},12000)})]);
       if(result.error)throw new Error('Productiestap opslaan mislukt: '+result.error.message);
       if(!snapshot.tasks.every(t=>result.data?.some(r=>r.task_id===t.id&&r.data?.status===t.status&&r.data?.seq===t.seq&&r.data?.stageCorrection?.at===t.stageCorrection?.at)))throw new Error('De opgeslagen stap wijkt af van je keuze. Open de order opnieuw om de actuele stand te controleren.');
