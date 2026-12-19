@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 function fixture(initial={orders:[],tasks:[],quotes:[]}){
- const values=new Map(),source=fs.readFileSync(require.resolve('../assets/performance-v1.js'),'utf8').replace('  let tries=0;','  window.testApi={seedHashes,compactLocalState,loadNormalizedCloud,saveNormalizedCloud,setReady:()=>{normalizedReady=true}};\n  let tries=0;');
+ const values=new Map(),source=fs.readFileSync(require.resolve('../assets/performance-v1.js'),'utf8').replace('  let tries=0;','  window.testApi={recoverPendingCompletions,archivePending,seedHashes,compactLocalState,loadNormalizedCloud,saveNormalizedCloud,setReady:()=>{normalizedReady=true}};\n  let tries=0;');
  const c=vm.createContext({window:{},state:structuredClone(initial),structuredClone,localStorage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},KEY:'cache',WORKSPACE_ID:'ralabaster',setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},requestAnimationFrame:f=>f(),console,cloudUser:{id:'admin'},cloudStatus:'online',cloudLoading:false,renderOnlineBadge:()=>{},isExternalTask:()=>false,isDryTask:()=>false});
  vm.runInContext(source,c);return c;
 }
@@ -45,4 +45,22 @@ test('ordinary order edits do not rebuild unchanged central metadata',async()=>{
  const metadata={customers:[{id:'customer',name:'NILA'}],quotes:[],orders:[],tasks:[],normalizedVersion:2};let metadataWrites=0,orderWrites=0;
  c.supabaseClient={from(table){let payload;const q={select(){return q},eq(){return q},upsert(value){payload=value;if(table==='planner_shared_state')metadataWrites++;if(table==='planner_orders_v2')orderWrites++;return q},maybeSingle:async()=>({data:{data:metadata,updated_at:'stamp'}}),then(resolve,reject){return Promise.resolve({data:(payload||[]).map(x=>({data:x.data}))}).then(resolve,reject)}};return q}};
  await c.window.testApi.saveNormalizedCloud();assert.equal(orderWrites,1);assert.equal(metadataWrites,0);assert.equal(c.window.__RALAB_LAST_SYNC_ERROR,undefined);assert.equal(c.state.orders[0].projectCartNumber,'24');
+});
+
+test('recover a pending closure with an unchanged revision only if no newer work or backorder exists',()=>{
+ const api=fixture().window.testApi,rev='2026-11-01T10:00:00Z',stamp='2026-12-01T10:00:00Z';
+ const order={id:'a',active:true,qty:3,orderCompletionUpdatedAt:rev},task={id:'b',orderId:'a',status:'open',taskProgressUpdatedAt:rev};
+ for(const [changes,progress,ok] of [[{},rev,true],[{deliveredQty:1},rev,false],[{reopenedAt:stamp},rev,false],[{},'2026-12-02T00:00:00Z',false]]){
+   const local={orders:[{...order,closed:true,active:false,status:'completed',completedAt:stamp,completedQty:3}],tasks:[{...task,status:'done',doneQty:3}]};
+   api.recoverPendingCompletions(local,{orders:[{...order,...changes}],tasks:[{...task,taskProgressUpdatedAt:progress}]});
+   assert.equal(local.orders[0].orderCompletionUpdatedAt,ok?stamp:rev);
+   assert.equal(local.tasks[0].taskProgressUpdatedAt,ok?stamp:rev);
+ }
+});
+test('failed archive keeps the original recovery data',async()=>{
+ const c=fixture(),key='ralabaster_sync_recovery_v1';
+ c.localStorage.setItem(key,'[1]');
+ c.window.indexedDB={open(){const req={result:{close(){},transaction(){const tx={objectStore:()=>({add(){queueMicrotask(()=>tx.onabort())}})};return tx}}};queueMicrotask(()=>req.onsuccess());return req}};
+ await assert.rejects(c.window.testApi.archivePending(c.state),/herstelkopie/);
+ assert.equal(c.localStorage.getItem(key),'[1]');
 });

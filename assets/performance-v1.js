@@ -64,6 +64,8 @@
     const pendingTaskIds=new Set((state.tasks||[]).filter(t=>lastTaskHashes.get(t.id)!==hash(t)).map(t=>t.id));
     const ids=new Set((state.orders||[]).filter(o=>pendingOrderIds.has(o.id)||(!o.deleted&&o.active!==false&&o.status!=='completed')).map(o=>o.id));
     const compact={...state,orders:(state.orders||[]).filter(o=>ids.has(o.id)),tasks:(state.tasks||[]).filter(t=>ids.has(t.orderId)||pendingTaskIds.has(t.id)||t.orderId==='__workshop_general__'),normalizedVersion:2};
+    // Recovery history is stored separately and must not crowd out pending edits.
+    delete compact.syncRecoveryRecords;
     try{let txt=JSON.stringify(compact);if(txt.length>3800000){compact.orders=compact.orders.filter(o=>pendingOrderIds.has(o.id));compact.tasks=compact.tasks.filter(t=>pendingOrderIds.has(t.orderId)||pendingTaskIds.has(t.id));txt=JSON.stringify(compact)}return txt}catch(_){return null}
   }
   function scheduleLocalPersist(){
@@ -73,6 +75,49 @@
   async function fetchPaged(makeQuery){const out=[];let from=0;while(true){const {data,error}=await makeQuery(from,from+PAGE_SIZE-1);if(error)throw error;const rows=data||[];out.push(...rows);if(rows.length<PAGE_SIZE)break;from+=PAGE_SIZE;if(from>200000)break;await yieldUI()}return out}
   function seedHashes(source=state){lastOrderHashes=new Map((source.orders||[]).map(o=>[o.id,hash(o)]));lastTaskHashes=new Map((source.tasks||[]).map(t=>[t.id,hash(t)]));lastOrderSnapshots=new Map((source.orders||[]).map(o=>[o.id,structuredClone(o)]));lastTaskSnapshots=new Map((source.tasks||[]).map(t=>[t.id,structuredClone(t)]))}
 
+  let retryAfter=0,failures=0;
+  // Commit a full device snapshot before reconciling with the server.
+  // IndexedDB has a separate quota from the synchronous edit cache.
+  async function archivePending(local){
+    if(!window.indexedDB)return false;
+    const legacy=localStorage.getItem('ralabaster_sync_recovery_v1');
+    const db=await new Promise((resolve,reject)=>{
+      const req=window.indexedDB.open('ralabaster_recovery',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('snapshots',{autoIncrement:true});
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>resolve(req.result);
+    });
+    try{
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction('snapshots','readwrite');
+        tx.oncomplete=resolve;
+        tx.onabort=()=>reject(tx.error||new Error('Lokale herstelkopie mislukt'));
+        tx.objectStore('snapshots').add({at:new Date().toISOString(),workspace:WORKSPACE_ID,local,legacy});
+      });
+      if(legacy&&localStorage.getItem('ralabaster_sync_recovery_v1')===legacy)localStorage.removeItem('ralabaster_sync_recovery_v1');
+      return true;
+    }finally{db.close()}
+  }
+  const archivedDevices=new WeakSet();
+  function recoverPendingCompletions(local,remote){
+    const orders=new Map(remote.orders.map(o=>[o.id,o])),tasks=new Map(remote.tasks.map(t=>[t.id,t]));
+    for(const order of local.orders){
+      const server=orders.get(order.id),stamp=order.completedAt;
+      if(!server||server.active===false||order.active!==false||order.status!=='completed'||!order.closed||
+         !Number.isFinite(Date.parse(stamp))||order.orderCompletionUpdatedAt!==server.orderCompletionUpdatedAt||
+         !(Date.parse(stamp)>Math.max(Date.parse(server.orderCompletionUpdatedAt)||0,Date.parse(server.reopenedAt)||0))||
+         order.qty!==server.qty||!(Number(order.completedQty)>=Number(server.qty))||server.pendingBackorderCloseout||
+         (server.deliveredQty>0&&server.deliveredQty<server.qty))continue;
+      const rows=local.tasks.filter(t=>t.orderId===order.id);
+      if(!rows.length||rows.some(t=>t.status!=='done'||String(tasks.get(t.id)?.taskProgressUpdatedAt||'')>stamp)||
+         remote.tasks.some(t=>t.orderId===order.id&&!rows.some(r=>r.id===t.id)))continue;
+      order.orderCompletionUpdatedAt=stamp;
+      for(const row of rows)if(tasks.has(row.id)&&row.taskProgressUpdatedAt===tasks.get(row.id).taskProgressUpdatedAt){
+        const original=tasks.get(row.id);
+        Object.assign(row,original,{status:'done',doneQty:row.doneQty,completedAt:row.completedAt||original.completedAt,taskProgressUpdatedAt:stamp});
+      }
+    }
+  }
   async function loadNormalizedCloud(silent=false){
     if(!supabaseClient||!cloudUser||normalizedInitBusy)return false;normalizedInitBusy=true;
     try{
@@ -89,12 +134,21 @@
       const pending=localStorage.getItem(PENDING_KEY);
       if(pending||cloudDirty){
         // A compact/local cache is never an authoritative list of deletions.
-        const local={...state,orders:state.orders.filter(o=>!archivedIds.has(o.id)),tasks:state.tasks.filter(t=>!archivedIds.has(t.orderId))};
+        const deletedTasks=await fetchPaged((a,b)=>supabaseClient.from('planner_tasks_v2').select('task_id,deleted').eq('workspace_id',WORKSPACE_ID).eq('deleted',true).range(a,b));
+        const removed=new Set(deletedTasks.filter(t=>t.deleted).map(t=>t.task_id));
+        const local=structuredClone(state);
+        if(await archivePending(local)){
+          if(hash(local)!==hash(state))throw new Error('Lokale wijzigingen tijdens herstel, opnieuw proberen');
+          archivedDevices.add(local);
+        }
+        local.orders=local.orders.filter(o=>!archivedIds.has(o.id));
+        local.tasks=local.tasks.filter(t=>!archivedIds.has(t.orderId)&&!removed.has(t.id));
         preserveDeletedOrderConflicts(local,deletedRows);
         // Keep complete pending device versions before reconciling an old cache.
         const remoteOrders=new Map(remoteState.orders.map(o=>[o.id,o])),remoteTasks=new Map(remoteState.tasks.map(t=>[t.id,t]));
         const recovery=[];for(const [kind,rows,remote,baseline] of [['orders',local.orders,remoteOrders,lastOrderSnapshots],['tasks',local.tasks,remoteTasks,lastTaskSnapshots]])for(const row of rows){const server=remote.get(row.id);if(!baseline.has(row.id)&&server&&hash(server)!==hash(row))recovery.push({id:'pending-device:'+kind+':'+row.id+':'+Date.now(),at:new Date().toISOString(),reason:'pending_device_version_before_merge',kind,recordId:row.id,localRecord:structuredClone(row),serverRecord:structuredClone(server)});}
         persistSyncRecovery(local,recovery);
+        if(!normalizedReady&&pending)recoverPendingCompletions(local,remoteState);
         const mergedOrders=mergeOperationalRows(remoteState.orders,local.orders,lastOrderSnapshots,[[DEADLINE_FIELDS,'deadlineUpdatedAt'],[ORDER_COMPLETION_FIELDS,'orderCompletionUpdatedAt'],[['projectCartNumber'],'projectCartUpdatedAt']]);
         const mergedTasks=mergeOperationalRows(remoteState.tasks,local.tasks,lastTaskSnapshots,[[TASK_PROGRESS_FIELDS,'taskProgressUpdatedAt']]);
         const mergedQuotes=normalizedReady?mergeQuoteChanges(incomingQuotes,local.quotes||[],cloudQuotes):mergeStartupQuotes(incomingQuotes,local);
@@ -107,13 +161,13 @@
       cloudQuotes=structuredClone(incomingQuotes);
       cloudMetadata=structuredClone(metadataOnly(meta));
       if(!Array.isArray(state.deletedTasks))state.deletedTasks=[];if(!Array.isArray(state.history))state.history=[];
-      cloudStamp=metaRes.data?.updated_at||cloudStamp;cloudOperationalStamp=[...orderRows,...taskRows,...archivedRows,...deletedRows].reduce((latest,row)=>String(row?.updated_at||'')>latest?String(row.updated_at):latest,'');normalizedReady=true;invalidate();scheduleLocalPersist();
+      cloudStamp=metaRes.data?.updated_at||cloudStamp;retryAfter=failures=0;cloudOperationalStamp=[...orderRows,...taskRows,...archivedRows,...deletedRows].reduce((latest,row)=>String(row?.updated_at||'')>latest?String(row.updated_at):latest,'');normalizedReady=true;invalidate();scheduleLocalPersist();
       cloudStatus='online';renderOnlineBadge();
       if(pending||cloudDirty)setTimeout(saveNormalizedCloud,0);
       // Notify lightweight metadata views without running a full planner render.
       window.dispatchEvent?.(new CustomEvent('ralabaster:state-loaded'));
       return true;
-    }catch(e){console.warn('Genormaliseerde plannerdata laden mislukt; lokale planner blijft actief.',e);cloudStatus='error';renderOnlineBadge();return false}
+    }catch(e){retryAfter=Date.now()+Math.min(60000,2000*2**failures++);window.__RALAB_LAST_SYNC_ERROR=String(e?.message||e);console.warn('Genormaliseerde plannerdata laden mislukt; lokale planner blijft actief.',e);cloudStatus='error';renderOnlineBadge();return false}
     finally{normalizedInitBusy=false}
   }
 
@@ -153,7 +207,7 @@
     local.tasks=(local.tasks||[]).filter(t=>!affected.has(t.orderId));
   }
   function persistSyncRecovery(local,records){
-    if(!records.length)return;
+    if(!records.length||archivedDevices.has(local))return;
     const key='ralabaster_sync_recovery_v1',prior=JSON.parse(localStorage.getItem(key)||'[]');
     localStorage.setItem(key,JSON.stringify([...prior,...records]));
     local.syncRecoveryRecords=[...(local.syncRecoveryRecords||[]),...records];
@@ -190,6 +244,7 @@
     const result=Object.fromEntries(Object.entries(remote).filter(([key])=>!OPERATIONAL_KEYS.has(key)));
     for(const [key,value] of Object.entries(local)){
       if(OPERATIONAL_KEYS.has(key))continue;
+      if(initial&&Object.hasOwn(remote,key)&&!Array.isArray(value))continue;
       const server=remote[key],before=baseline[key];
       if(Array.isArray(server)&&Array.isArray(value)){
         if(identifiedRows(server)&&identifiedRows(value)&&identifiedRows(before||[]))result[key]=initial?mergeRows(server,value):mergeQuoteChanges(server,value,before||[]);
@@ -453,6 +508,6 @@
     installed=true;ensureIndexes();return true;
   }
   let tries=0;const timer=setInterval(()=>{tries++;if(install()||tries>100)clearInterval(timer)},100);
-  const normTimer=setInterval(async()=>{if(!installed||normalizedReady||normalizedInitBusy)return;if(typeof supabaseClient!=='undefined'&&supabaseClient&&typeof cloudUser!=='undefined'&&cloudUser){const ok=await loadNormalizedCloud(true);if(ok)clearInterval(normTimer)}},350);
+  const normTimer=setInterval(async()=>{if(!installed||normalizedReady||normalizedInitBusy||Date.now()<retryAfter)return;if(typeof supabaseClient!=='undefined'&&supabaseClient&&typeof cloudUser!=='undefined'&&cloudUser){const ok=await loadNormalizedCloud(true);if(ok)clearInterval(normTimer)}},350);
 })();
 
