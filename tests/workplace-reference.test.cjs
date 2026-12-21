@@ -1,0 +1,21 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+test('workplace cards, filtering and paper list use the order reference',t=>{
+ const dom=new JSDOM('<section id="view-workplacequeue"></section>',{runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window;
+ t.after(()=>w.close());
+ const orders=[{customerReference:'  PO-001  ',customerRef:'old'},{customerReference:' ',customerRef:'A&B<3'},{reference:'00454'},{}].map((o,i)=>({...o,id:'o'+i,orderNo:'n'+i,product:'Shelby',customerName:'Test',qty:5,active:true}));
+ w.state={orders,tasks:orders.map((o,i)=>({id:'t'+i,orderId:o.id,seq:1,machine:'Test',status:'open'})),workplaces:[]};
+ for(const file of ['workplace-queue','workplace-queue-print'])w.eval(fs.readFileSync(require.resolve('../assets/'+file+'.js'),'utf8'));
+ const q=w.RALAB_WORKPLACE_QUEUE;
+ q.render();
+ const refs=()=>[...w.document.querySelectorAll('.queue-reference strong')].map(e=>e.textContent);
+ assert.deepEqual(refs(),['PO-001','A&B<3','00454','Niet ingevuld']);
+ const field=w.document.querySelector('[data-queue-search]');
+ field.value='po-001';field.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.deepEqual(refs(),['PO-001']);
+ const html=w.RALAB_WORKPLACE_PRINT.html(q.columns(w.state)[0]);
+ assert.match(html,/PO-001/);assert.match(html,/A&amp;B&lt;3/);assert.match(html,/00454/);assert.match(html,/Niet ingevuld/);
+});
