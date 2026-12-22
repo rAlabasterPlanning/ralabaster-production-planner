@@ -391,6 +391,8 @@ async function openOrder(id){
  const html=`<div data-customer-safe-modal hidden></div><div class="modalhead"><h3>${esc(o.orderNo)} · ${esc(o.customerName||'')} · ${esc(o.product)}</h3></div><div class="modalbody"><div class="grid3"><div><b>Status</b><br>${status({...o,id:o.id})}</div><div><b>Intern gereed</b><br>${esc(o.internalExpectedDate||'—')}</div><div><b>Klantdeadline</b><br>${esc(o.communicatedDeadline||o.deadline||'—')}</div></div>
  ${o.pendingBackorderCloseout&&Number(o.deliveredQty)<Number(o.qty)?`<div class="notice" data-backorder-closeout-blocked><b>Afronden niet verwerkt: er staat nog een backorder open.</b> De order blijft open. De eerdere poging tot afronden is als concept bewaard. Registreer de resterende levering voordat je de order afrondt.</div>`:''}
  ${orderNotes(o)?`<section class="notice" data-order-notes style="margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere"><b>${o.source==='customer_portal'?'Klantopmerking / bestelnotitie':'Orderopmerking'}</b><br>${esc(orderNotes(o))}</section>`:''}
+ <label style="display:block;margin-top:12px"><b>Interne opmerkingen</b>
+ <textarea class="input" data-order-internal-note="${esc(o.id)}" rows="2" placeholder="Bijvoorbeeld een aandachtspunt voor de werkplaats" style="display:block;width:100%;margin-top:5px;min-height:54px;height:auto;resize:vertical;box-sizing:border-box">${esc(o.internalOrderNote||'')}</textarea></label>
  ${!ts.length&&!o.needsCalculation?`<div class="notice" data-order-route-missing><b>Productieroute nog uitwerken</b><p>Deze order heeft nog geen bewerkingen. Vul de calculatie, processtappen en prijs aan op deze bestaande order.</p><button class="btn primary" type="button" data-order-to-calc="${esc(o.id)}">Productieorder uitwerken</button></div>`:''}
  ${o.needsCalculation?'<div class="notice"><b>Nog calculeren / aanvullen</b> · '+esc(o.note||'')+'<label style="display:block;margin-top:10px"><b>Productomschrijving</b><input class="input" type="text" data-needs-calculation-product="'+esc(o.id)+'" value="'+esc(o.product||'')+'" style="width:100%;margin-top:5px"></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px"><button class="btn" type="button" data-save-needs-product="'+esc(o.id)+'">Omschrijving opslaan</button><button class="btn primary" type="button" data-order-to-calc="'+esc(o.id)+'">Order uitwerken</button>'+(o.productTemplateId&&!ts.length?'<button class="btn" type="button" data-load-product-route="'+esc(o.id)+'">Opgeslagen productiestappen laden</button>':'')+'</div></div>':''}
  <div style="display:flex;align-items:center;gap:10px;margin-top:18px">${window.RALAB_DELIVERIES?.controls?.(o)||''}<button class="btn" type="button" data-print-order="${esc(o.id)}">Print deze order</button><button class="btn" type="button" data-planner-drawings="${esc(o.id)}">Ordertekeningen & historie</button><h3 style="margin:0">Proces</h3><span class="pill">${ts.length} taken</span></div>
@@ -406,9 +408,30 @@ async function openOrder(id){
  <h3>Commercieel</h3><div><span data-internal-finance>Kostprijs/st: ${euro(o.costUnit)} · </span>Verkoop/st: ${euro(o.saleUnit)} · Totaal: ${euro(o.totalSale)}</div></div><div class="modalfoot" style="flex-wrap:wrap"><button class="btn" onclick="RALAB_ERP.deleteOrder('${o.id}')">Verwijder order</button><button class="btn" type="button" data-copy-order="${esc(o.id)}">Order kopiëren</button><button class="btn" type="button" data-unplan-order="${esc(o.id)}">Ontplannen</button><button class="btn" type="button" data-order-to-calc="${esc(o.id)}">Terug naar calculatie</button><div class="spacer"></div><button class="btn primary" type="button" data-closeout-order-button="${esc(o.id)}" onclick="RALAB_ORDER_CLOSEOUT?.open('${esc(o.id)}')">Order afgerond</button><button class="btn" type="button" data-order-save-close="${esc(o.id)}">Opslaan en sluiten</button><button class="btn" onclick="RALAB_ERP.orderConfirmation('${o.id}')">Order confirmation</button></div>`;
  if(typeof showModal==='function')showModal(html);else alert(o.orderNo)
 }
+function saveInternalNote(field){
+ const order=S()?.orders?.find(o=>o.id===field.dataset.orderInternalNote&&!o.deleted);
+ if(!order||field.value===field.defaultValue)return;
+ const previous=order.internalOrderNote;
+ if(field.value.trim())order.internalOrderNote=field.value;
+ else delete order.internalOrderNote;
+ try{save()}catch(error){
+  if(previous===undefined)delete order.internalOrderNote;
+  else order.internalOrderNote=previous;
+  throw error;
+ }
+ field.defaultValue=field.value;
+}
+document.addEventListener('change',e=>{
+ if(!e.target.matches?.('[data-order-internal-note]'))return;
+ try{saveInternalNote(e.target)}catch(error){console.error(error);alert('Interne opmerkingen opslaan mislukt.')}
+});
 function saveAndCloseOrder(id){
  const o=S()?.orders?.find(x=>x.id===id&&!x.deleted);if(!o)return false;
- try{save()}catch(e){console.error(e);alert('Opslaan mislukt.');return false}
+ try{
+  const field=document.querySelector('#modalRoot [data-order-internal-note]');
+  if(field?.dataset.orderInternalNote===id&&field.value!==field.defaultValue)saveInternalNote(field);
+  else save();
+ }catch(e){console.error(e);alert('Opslaan mislukt.');return false}
  try{window.RALAB_PERFORMANCE?.invalidate?.()}catch(_){}
  try{renderOrderOverview()}catch(_){}
  const root=document.getElementById('modalRoot');if(root)root.innerHTML='';
@@ -515,7 +538,7 @@ function confirmCopyOrder(id){
    productionLatestStartWeek:'',productionLatestWorkDate:'',weekPlanningUpdatedAt:'',
    planningDecision:'',planningDecisionAt:''
  });
- delete cloned.projectCartNumber;delete cloned.projectCartUpdatedAt;delete cloned.completedAt;delete cloned.deletedAt;delete cloned.productionSequence;delete cloned.packingSlipDraftAt;delete cloned.packingSlipSentAt;delete cloned.packingSlipFailureAt;delete cloned.packingSlipRecipient;delete cloned.packingSlipEvents;
+ delete cloned.internalOrderNote;delete cloned.projectCartNumber;delete cloned.projectCartUpdatedAt;delete cloned.completedAt;delete cloned.deletedAt;delete cloned.productionSequence;delete cloned.packingSlipDraftAt;delete cloned.packingSlipSentAt;delete cloned.packingSlipFailureAt;delete cloned.packingSlipRecipient;delete cloned.packingSlipEvents;
  s.orders.push(cloned);
  const srcTasks=(s.tasks||[]).filter(t=>t.orderId===id&&!t.deleted).sort((a,b)=>(Number(a.seq)||0)-(Number(b.seq)||0));
  srcTasks.forEach((t,i)=>{
