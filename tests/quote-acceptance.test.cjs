@@ -80,3 +80,23 @@ test('online acceptance uses the exact saved quote and retains 12-piece agreemen
 test('failed saved-quote retrieval cannot fall back to accepting a stale browser quote',async t=>{
  let calls=0;const f=fixture(t,{rpc:async()=>{calls++;return{}}});f.w.supabaseClient.from=()=>({select(){return this},eq(){return this},maybeSingle:async()=>({error:{message:'Offline'}})});await f.open();assert.equal(f.el('[data-accept-submit]'),null);assert.match(f.el('[role=alert]').textContent,/Offline/);assert.equal(calls,0);
 });
+function delayedSavedQuote(f,read){
+ const timer=f.w.setTimeout.bind(f.w);
+ f.w.setTimeout=(fn,ms)=>timer(fn,ms<10000?0:ms);
+ f.w.supabaseClient.from=()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{data:{quotes:read()}}})});
+}
+test('new quote appears after background save and opens all three saved lines without creating orders',async t=>{
+ const f=fixture(t);let reads=0;
+ delayedSavedQuote(f,()=>++reads===1?[]:[1,2,3].map(i=>({...quote,id:'line'+i,lineNo:i,qty:10})));
+ await f.open();
+ assert.equal(reads,2);assert.equal(f.w.document.querySelectorAll('[data-accept-qty]').length,3);
+ assert.equal(f.w.state.orders.length,0);
+});
+test('missing quote stops retrying and only manual reload of a saved version enables acceptance',async t=>{
+ const f=fixture(t);let reads=0;
+ delayedSavedQuote(f,()=>++reads>4?[quote]:[]);
+ await f.open();
+ assert.equal(reads,4);assert.equal(f.el('[data-accept-submit]'),null);
+ f.el('[data-accept-retry]').click();await f.wait();
+ assert.equal(reads,5);assert.ok(f.el('[data-accept-submit]'));assert.equal(f.w.state.orders.length,0);
+});

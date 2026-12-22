@@ -23,12 +23,25 @@ function open(no){
  opening=true;session=null;
  showModal('<div class="modalhead"><h3>Offerte '+esc(no)+' accepteren</h3></div><div class="modalbody"><p role="status">Opgeslagen offerte ophalen…</p></div>');
  const workspace=typeof WORKSPACE_ID==='undefined'?'ralabaster':WORKSPACE_ID;
- return confirmedRequest(db.from('planner_shared_state').select('data').eq('workspace_id',workspace).maybeSingle()).then(result=>{
-  if(result.error)throw Error(result.error.message);
-  const lines=(result.data?.data?.quotes||[]).filter(q=>(q.quoteNo||q.orderNo)===no);
-  if(!lines.length)throw Error('De opgeslagen offerte is niet gevonden.');
-  renderAcceptance(no,lines);
- }).catch(error=>{showModal('<div class="modalhead"><h3>Offerte '+esc(no)+'</h3></div><div class="modalbody"><p role="alert">De opgeslagen offerte kon niet worden geladen: '+esc(error.message||String(error))+'</p></div><div class="modalfoot"><button class="btn" data-accept-cancel>Terug naar offerte</button></div>');session={no,lines:[]};}).finally(()=>{opening=false});
+ const status=document.querySelector('#modalRoot [role=status]');
+ async function loadSaved(){
+  // A new quote can still be in the background save queue on the first read.
+  for(const delay of [0,500,1500,3000]){
+   if(delay){
+    if(status)status.textContent='Offerte nog niet online gevonden. Opnieuw controleren…';
+    await new Promise(resolve=>setTimeout(resolve,delay));
+   }
+   if(status&&!status.isConnected)return;
+   const result=await confirmedRequest(db.from('planner_shared_state').select('data').eq('workspace_id',workspace).maybeSingle());
+   if(status&&!status.isConnected)return;
+   if(result.error)throw Error(result.error.message);
+   const lines=(result.data?.data?.quotes||[]).filter(q=>(q.quoteNo||q.orderNo)===no);
+   if(lines.length){renderAcceptance(no,lines);return}
+   if(!(S()?.quotes||[]).some(q=>(q.quoteNo||q.orderNo)===no))break;
+  }
+  throw Error('De offerte staat nog niet in de online lijst. Controleer of de offerte is opgeslagen en probeer opnieuw.');
+ }
+ return loadSaved().catch(error=>{showModal('<div class="modalhead"><h3>Offerte '+esc(no)+'</h3></div><div class="modalbody"><p role="alert">De opgeslagen offerte kon niet worden geladen: '+esc(error.message||String(error))+'</p></div><div class="modalfoot"><button class="btn" data-accept-cancel>Terug naar offerte</button><button class="btn primary" data-accept-retry>Opnieuw ophalen</button></div>');session={no,lines:[]};}).finally(()=>{opening=false});
 }
 function renderAcceptance(no,sourceLines){
  const lines=sourceLines.slice().sort((a,b)=>(a.lineNo||0)-(b.lineNo||0));
@@ -81,7 +94,7 @@ async function submit(){
  }catch(e){message.setAttribute('role','alert');message.textContent=e?.message||String(e);message.scrollIntoView?.({block:'nearest'});}
  finally{busy=false;if(session){document.querySelectorAll('#modalRoot input,#modalRoot select,#modalRoot button').forEach(e=>e.disabled=false);button.textContent='Bevestigen en order aanmaken';button.removeAttribute('aria-busy');refresh();}}
 }
-document.addEventListener('click',e=>{if(e.target.closest?.('[data-accept-submit]')){e.preventDefault();submit()}if(e.target.closest?.('[data-accept-cancel]')&&!busy){const no=session?.no;session=null;window.RALAB_DOCS?.openQuote(no)}},true);
+document.addEventListener('click',e=>{if(e.target.closest?.('[data-accept-retry]')&&session?.no){e.preventDefault();return open(session.no)}if(e.target.closest?.('[data-accept-submit]')){e.preventDefault();submit()}if(e.target.closest?.('[data-accept-cancel]')&&!busy){const no=session?.no;session=null;window.RALAB_DOCS?.openQuote(no)}},true);
 document.addEventListener('change',e=>{if(!session||busy)return;if(e.target.matches?.('[data-accept-tier]')){const i=e.target.dataset.acceptTier;document.querySelector(`[data-accept-qty="${i}"]`).value=e.target.value;document.querySelector(`[data-accept-confirm="${i}"]`).checked=false;document.querySelector(`[data-accept-reason="${i}"]`).value='';}if(e.target.matches?.('[data-accept-tier],[data-accept-confirm]'))refresh()},true);
 document.addEventListener('input',e=>{if(session&&!busy&&e.target.matches?.('[data-accept-qty],[data-accept-reason]')){if(e.target.matches('[data-accept-qty]'))document.querySelector(`[data-accept-confirm="${e.target.dataset.acceptQty}"]`).checked=false;refresh()}},true);
 // Render accepted order details on regenerated quotation documents without changing the saved quotation.
