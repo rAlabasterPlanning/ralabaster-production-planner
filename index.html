@@ -29,12 +29,15 @@
 <link rel="stylesheet" href="assets/product-documents.css?v=20261015-order-1">
 <link rel="stylesheet" href="assets/workplace-queue.css?v=20261220-customer-reference">
 <link rel="stylesheet" href="assets/order-task-picker.css?v=20261026-1">
+<link rel="stylesheet" href="assets/order-chat.css?v=1">
+<script defer src="assets/order-chat.js?v=1"></script>
 </head>
 <body>
 <header><a class="brand" href="#" aria-label="rAlabaster" style="display:flex;align-items:center;flex:0 0 auto"><img id="brandLogo" class="brand-logo" alt="rAlabaster" style="height:42px;width:auto;display:block"></a><nav>
 <button class="navbtn erp-nav" data-view="dashboard" hidden style="display:none">Dashboard</button>
 <button class="navbtn" data-view="calculation">Calculatie</button>
 <button class="navbtn erp-nav" data-view="quotes">Offertes</button>
+<button type="button" class="navbtn" data-chat-inbox hidden>Berichten</button>
 <button class="navbtn" data-view="requests">Nieuwe aanvragen <span data-request-count aria-live="polite"></span></button>
 <button class="navbtn erp-nav active" data-view="orderoverview">Orderoverzicht</button>
 <button class="navbtn" data-view="workplacequeue">Werk per werkplek</button>
@@ -109,7 +112,7 @@ fetch('assets/ralabaster-logo.b64.txt').then(r=>{if(!r.ok)throw new Error();retu
 <script src="assets/production-forecast.js"></script>
 <script src="assets/order-template-route.js?v=20261027-repeat-steps-1"></script>
 <script src="assets/order-alabaster-wait.js?v=20261027-purchase-status-1"></script>
-<script src="assets/erp.js?v=20261222-internal-notes"></script>
+<script src="assets/erp.js?v=20261223-chat"></script>
 <script src="assets/quote-meta.js?v=20260923-2"></script>
 <script src="assets/order-actions.js?v=20260930-1"></script>
 <script src="assets/products.js?v=20261027-repeat-steps-1"></script>

@@ -88,10 +88,48 @@ export async function run(c,fetcher=fetch){
  }
  return {processed,accepted};
 }
+export function chatMail(job){
+ const labels={
+  nl:['Nieuw bericht bij order','Uw vraag of opmerking','Antwoord van rAlabaster','Bericht van rAlabaster','Reageer via uw klantportaal'],
+  en:['New message for order','Your question or comment','Reply from rAlabaster','Message from rAlabaster','Reply in your customer portal'],
+  de:['Neue Nachricht zur Bestellung','Ihre Frage oder Anmerkung','Antwort von rAlabaster','Nachricht von rAlabaster','Im Kundenportal antworten']
+ };
+ const [subject,question,answer,message,link]=labels[job.language]||labels.nl;
+ const title=subject+' '+String(job.number).replace(/[\r\n]/g,' ');
+ const section=(heading,body)=>'<h3>'+heading+'</h3><p style="overflow-wrap:anywhere">'+multiline(body)+'</p>';
+ const html='<div style="font:15px/1.6 Arial;color:#19352e;max-width:580px"><h2>'+esc(title)+'</h2>'+
+  section(job.question?answer:message,job.answer)+
+  (job.question?'<hr>'+section(question,job.question):'')+
+  '<p><a href="https://ralabasterplanner.vercel.app/portal">'+link+'</a></p></div>';
+ return {subject:title,html};
+}
+export async function runChat(c,fetcher=fetch){
+ async function rpc(fields={}){
+  const res=await fetcher(SUPABASE_URL+'/rest/v1/rpc/order_chat_mail',{method:'POST',headers:{apikey:SUPABASE_KEY,'content-type':'application/json'},body:JSON.stringify({p_token:c.token,...fields}),signal:AbortSignal.timeout(10000)});
+  if(!res.ok)throw Error('Chat mail queue unavailable');
+  return res.json();
+ }
+ const account=await verifyAccount(c,fetcher);
+ let processed=0,accepted=0;
+ for(let i=0;i<5;i++){
+  const job=await rpc();if(!job)break;
+  processed++;
+  let status='review';
+  try{
+   if(!/^[^\s,;<>@]+@[^\s,;<>@]+$/.test(job.recipient)||!job.answer)throw Error('Incomplete chat job');
+   const m=chatMail(job),form=new FormData();
+   for(const [key,value] of Object.entries({account_id:account,from:JSON.stringify({display_name:displayName,identifier:address}),to:JSON.stringify([{identifier:job.recipient}]),subject:m.subject,body:m.html,tracking_options:JSON.stringify({opens:false,links:false})}))form.set(key,value);
+   const sent=await fetcher(c.dsn+'/api/v1/emails',{method:'POST',headers:{'X-API-KEY':c.key},body:form,redirect:'error',signal:AbortSignal.timeout(20000)});
+   if(sent.ok&&(await sent.json()).provider_id){status='accepted';accepted++}
+  }catch{ /* Ambiguous deliveries require review, never blindly resend. */ }
+  await rpc({p_job:job.id,p_result:status});
+ }
+ return {processed,accepted};
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method))return res.status(405).json({ok:false});
  if(!authorized(req,process.env.PORTAL_NOTIFICATION_TOKEN))return res.status(401).json({ok:false});
  let c;try{c=settings()}catch(e){return res.status(503).json({ok:false,code:e.message})}
- try{return res.json({ok:true,...await run(c)})}catch{console.error('Portal notification worker failed; inspect connection and queue.');return res.status(500).json({ok:false,code:'PORTAL_NOTIFICATION_WORKER_FAILED'})}
+ try{return res.json({ok:true,...await (req.query?.chat==="1"?runChat(c):run(c))})}catch{console.error('Portal notification worker failed; inspect connection and queue.');return res.status(500).json({ok:false,code:'PORTAL_NOTIFICATION_WORKER_FAILED'})}
 }

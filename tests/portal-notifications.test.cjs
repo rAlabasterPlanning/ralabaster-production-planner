@@ -47,3 +47,22 @@ test('configuration is production only, DSN allowlisted and handler cannot accep
  const env={PORTAL_MAIL_DSN:c.dsn,PORTAL_MAIL_KEY:c.key,PORTAL_NOTIFICATION_TOKEN:c.token,VERCEL_ENV:'preview'};assert.throws(()=>settings(env),/PRODUCTION_ONLY/);assert.throws(()=>settings({...env,VERCEL_ENV:'production',PORTAL_MAIL_DSN:'https://attacker.example'}),/INVALID_UNIPILE/);
  let status;const res={setHeader(){},status(s){status=s;return this},json(x){return x}};await handler({method:'POST',headers:{},body:{to:'attacker@example.test'}},res);assert.equal(status,401);
 });
+test('chat mail uses the verified recipient, question and answer and no other thread text',async()=>{
+ const {runChat,chatMail}=await import('../api/portal-notifications.mjs');
+ const job={id:'j',recipient:'user@example.org',language:'nl',number:'X-1',question:'Mijn <vraag>\nregel 2',answer:'Antwoord & details'};
+ let count=0,sent=false,ack=false;
+ const mock=async(url,o)=>{
+  if(url.endsWith('/accounts'))return Response.json({items:[{id:'acct',type:'MAIL',name:'info@ralabaster.com',sources:[{status:'OK'}]}]});
+  if(url.endsWith('/order_chat_mail')){
+   const body=JSON.parse(o.body);
+   if(body.p_job){assert.equal(body.p_result,'accepted');ack=true;return Response.json({ok:true})}
+   return Response.json(count++?null:job);
+  }
+  assert.ok(url.endsWith('/emails'));assert.deepEqual(JSON.parse(o.body.get('to')),[{identifier:job.recipient}]);
+  assert.equal(o.body.get('subject'),'Nieuw bericht bij order X-1');
+  assert.match(o.body.get('body'),/Mijn &lt;vraag&gt;<br>regel 2/);assert.match(o.body.get('body'),/Antwoord &amp; details/);
+  sent=true;return Response.json({provider_id:'mock'});
+ };
+ assert.deepEqual(await runChat(c,mock),{processed:1,accepted:1});
+ assert.ok(sent&&ack);assert.doesNotMatch(chatMail({...job,question:null}).html,/Uw vraag/);
+});

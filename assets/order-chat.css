@@ -1,0 +1,30 @@
+.oc-launch{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:6px 0}
+.oc-count{display:inline-block;background:#ffdb91;color:#372700;border-radius:20px;padding:2px 7px;font-size:12px;font-weight:700}
+.oc-count:empty,[data-chat-inbox][hidden],.oc-dialog [hidden]{display:none!important}
+.oc-dialog{width:min(510px,94vw);max-width:94vw;height:min(650px,90dvh);max-height:90dvh;margin:auto;padding:0;border:0;border-radius:15px;color:#19352e;background:#f4f7f6;box-shadow:0 12px 70px #0003;font:14px/1.45 system-ui,sans-serif}
+.oc-dialog::backdrop{background:#10231f70}
+.oc-dialog[open]{display:flex;flex-direction:column}
+.oc-dialog *{box-sizing:border-box}
+.oc-dialog header,.oc-dialog form{display:flex;align-items:center;gap:10px;padding:14px 16px;background:white}
+.oc-dialog header{border-bottom:1px solid #dae4df;position:static;color:inherit}
+.oc-dialog h2{flex:1;font-size:17px;margin:0;overflow-wrap:anywhere}
+.oc-dialog button,.oc-toast{cursor:pointer;font:inherit;border:1px solid #cad7d1;border-radius:8px;padding:8px 12px;color:#154238;background:white}
+.oc-dialog button:hover{background:#e8f4ef}
+.oc-dialog button:disabled{opacity:.55}
+.oc-stream{flex:1;overflow:auto;overscroll-behavior:contain;padding:16px;min-height:0}
+.oc-stream .oc-row{width:100%;margin-bottom:8px;text-align:left;overflow-wrap:anywhere}
+.oc-row small,.oc-bubble small{display:block;color:#546a63;font-size:12px}
+.oc-bubble{width:fit-content;max-width:88%;padding:10px 14px;background:white;border-radius:12px 12px 12px 2px;margin:0 0 12px;border:1px solid #dfe7e3;overflow-wrap:anywhere}
+.oc-bubble div{white-space:pre-wrap;margin-top:4px}
+.oc-bubble.mine{background:#d9efe5;margin-left:auto;border-radius:12px 12px 2px}
+.oc-dialog form{border-top:1px solid #dae4df;flex-wrap:wrap}
+.oc-dialog textarea{display:block;width:100%;resize:vertical;min-height:72px;max-height:22dvh;border:1px solid #aebfb7;border-radius:8px;padding:10px;font:16px/1.35 system-ui}
+.oc-dialog form small{flex:1;color:#50645e}
+.oc-dialog button[type=submit],.oc-toast{background:#166552;color:white;border:0;font-weight:600}
+.oc-dialog button[type=submit]:hover{background:#114b3e}
+.oc-feedback:not(:empty){padding:10px 16px;background:#fff3d4;color:#684009}
+.oc-toast{position:fixed;right:16px;bottom:18px;max-width:calc(100vw - 32px);z-index:100000;box-shadow:0 4px 20px #0002}
+.oc-context,.oc-bubble blockquote{margin:6px 0;padding:6px 10px;border-left:3px solid #347563;background:#edf5f2;color:#234039;white-space:pre-wrap;overflow-wrap:anywhere;max-height:100px;overflow:auto;font-size:13px}
+.oc-context{display:flex;width:100%;align-items:flex-start;justify-content:space-between}
+.oc-dialog .oc-bubble button,.oc-dialog .oc-context button{padding:4px 8px;font-size:12px;margin-top:5px}
+.oc-toast[hidden]{display:none!important}
