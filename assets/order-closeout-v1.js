@@ -101,10 +101,10 @@
   const title=finishMode?'Hele order gereedmelden':'Gezamenlijke pakbon';
   showModal(`<div class="modalhead"><h3>${title} · ${esc(orders[0].customerName)}</h3></div>
    <form id="groupAction"><div class="modalbody">
-   <p>${finishMode?'Controleer de nacalculatie per product. Alle open taken van de aangevinkte producten worden afgerond.':'Kies de producten en aantallen voor deze pakbon. Downloaden registreert geen levering. Gebruik Deellevering / pakbonnen om een levering te boeken.'}</p>
+   <p>${finishMode?'Controleer de nacalculatie per product. Alle open taken van de aangevinkte producten worden afgerond.':'Kies de producten en aantallen voor deze pakbon. Downloaden registreert geen productlevering. Ingevulde emballage wordt wel geboekt. Gebruik voor deelhoeveelheden met emballage de afzonderlijke pakbon. Gebruik Deellevering / pakbonnen om een levering te boeken.'}</p>
    ${window.RALAB_AGREEMENTS?.button(orders[0].customerId,id)||""}<div data-group-lines></div><p class="notice" data-group-total aria-live="polite"></p>
    ${finishMode?'<label><input type="checkbox" required> Ik heb de aantallen, tijden, het verbruik en de prijzen van alle geselecteerde producten gecontroleerd.</label>':''}
-   ${finishMode?'':`<label class="field">E-mailadres voor de pakbon<input type="text" inputmode="email" class="input" data-group-email value="${esc(email)}"></label><div role="status" data-group-message class="muted">Open het .eml-bestand in Outlook om de mail te controleren en te versturen.</div>`}
+   ${finishMode?'':`${window.RALAB_PACKAGING?.fields()||""}<label class="field">E-mailadres voor de pakbon<input type="text" inputmode="email" class="input" data-group-email value="${esc(email)}"></label><div role="status" data-group-message class="muted">Open het .eml-bestand in Outlook om de mail te controleren en te versturen.</div>`}
    </div><div class="modalfoot" style="flex-wrap:wrap"><button type="button" class="btn" data-closeout-cancel>Annuleren</button><div class="spacer"></div>${finishMode?'':'<button type="submit" class="btn primary" data-group-outlook>Outlook-concept met PDF</button>'}<button class="btn primary" type="submit">${finishMode?'Selectie gereedmelden':'Pakbon downloaden (PDF)'}</button></div></form>`);
   const form=document.getElementById('groupAction'),box=form.querySelector('[data-group-lines]');
   if(!finishMode&&window.RALAB_INVOICE_DRAFTS){
@@ -147,7 +147,9 @@
   const selected=()=>rows.filter(r=>r.pick.checked&&!r.pick.disabled);
   function refresh(){
    rows.forEach(r=>{r.fields.hidden=r.fields.disabled=!r.pick.checked});
-   const list=selected();form.querySelector('[data-group-total]').textContent=list.length+' van '+orders.length+' producten · '+list.reduce((s,r)=>s+r.amount(),0)+' stuks';
+   const list=selected();
+   if(!finishMode)window.RALAB_PACKAGING?.sync(form.querySelector('[data-packaging]'),list.map(r=>({id:r.o.id,amount:r.amount()})),true);
+   form.querySelector('[data-group-total]').textContent=list.length+' van '+orders.length+' producten · '+list.reduce((s,r)=>s+r.amount(),0)+' stuks';
    form.querySelectorAll('[type=submit],[data-group-invoice]').forEach(b=>b.disabled=!list.length);
   }
   form.addEventListener('input',refresh);refresh();
@@ -172,6 +174,10 @@
     }
     await packingLogoReady;
     if(!form.isConnected)return;
+    try{
+     const booking=await window.RALAB_PACKAGING?.issue(form.querySelector('[data-packaging]'),lines.map(l=>({id:l.order.id,amount:l.amount})),true);
+     if(booking?.charges){slip.packingDeposits=booking.charges;slip.orderNo=booking.reference}
+    }catch(err){status.textContent=err.message;alert(err.message);return}
     if(!mail){download(file(slip));return}
     download(new File([emlBytes(slip,to)],'Pakbon-'+slip.orderNo+'.eml',{type:'message/rfc822'}));
     status.textContent='Concept gedownload voor '+to+'. Open het .eml-bestand in Outlook. Er is nog geen mail verstuurd.';
@@ -269,6 +275,7 @@
   label(323,586,'Datum',new Date(o.deliveryDate||Date.now()).toLocaleDateString('nl-NL',{timeZone:'Europe/Amsterdam'}));label(438,586,'Ordernummer',o.originalOrderNo||o.orderNo||'-',22);
   label(323,536,'Klantreferentie',o.customerReference||o.customerRef||o.reference||'-');label(438,536,'Project',o.project||'-',22);
   text(45,473,9,'GELEVERDE ARTIKELEN',true,green);
+  if(o.packingDeposits?.length)text(45,489,9,window.RALAB_PACKAGING.label(o.packingDeposits),true,green);
   const grouped=o.groupLines?groupPages(o.groupLines,commands,text,line,fill,dark,green,muted):null;
   let history=[];
   if(!grouped){
@@ -361,7 +368,12 @@
  }
  function activate(button,e){
   if(!button)return false;e.preventDefault();e.stopImmediatePropagation();
-  if(button.hasAttribute('data-closeout-cancel'))closeModal();else if(button.dataset.closeoutOrderButton)open(button.dataset.closeoutOrderButton);else {const id=button.dataset.packingMailPdf||button.dataset.packingSharePdf||button.dataset.packingOutlook;const mode=button.hasAttribute('data-packing-outlook')?'outlook':button.hasAttribute('data-packing-share-pdf');window.RALAB_COMPLETED_ORDER_ACTIONS.bundle(id).then(async b=>{if(window.RALAB_AGREEMENTS?.online()&&!await window.RALAB_AGREEMENTS.allow([b.order],true))return;await packingLogoReady;delivery(id,mode,b.order)})}
+  if(button.hasAttribute('data-closeout-cancel'))closeModal();else if(button.dataset.closeoutOrderButton)open(button.dataset.closeoutOrderButton);else {const id=button.dataset.packingMailPdf||button.dataset.packingSharePdf||button.dataset.packingOutlook;const mode=button.hasAttribute('data-packing-outlook')?'outlook':button.hasAttribute('data-packing-share-pdf');window.RALAB_COMPLETED_ORDER_ACTIONS.bundle(id).then(async b=>{if(window.RALAB_AGREEMENTS?.online()&&!await window.RALAB_AGREEMENTS.allow([b.order],true))return;await packingLogoReady;
+   const input=document.getElementById('completedCustomerEmail');
+   if(input&&(!input.value.trim()||!input.checkValidity()||!/^\S+@\S+\.\S+$/.test(input.value.trim()))){alert('Vul eerst een geldig e-mailadres in.');input.focus();return}
+   if(mode===true&&!navigator.share){alert('Delen is niet beschikbaar. Kies Outlook-concept met PDF.');return}
+   delivery(id,mode,window.RALAB_PACKAGING?await window.RALAB_PACKAGING.single(b.order):b.order)
+  }).catch(err=>alert(err.message))}
   return true;
  }
  document.addEventListener('touchend',e=>{const button=e.target.closest?.('[data-closeout-order-button]');if(button)activate(button,e)},{capture:true,passive:false});

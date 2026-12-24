@@ -7,7 +7,11 @@
  const blocked=()=>window.RALAB_CUSTOMER_MODE?.active?.()||document.documentElement.dataset.customerMode==='on';
  const button=id=>!id||blocked()?'':`<button type="button" class="btn small" data-internal-finance data-prepare-invoice="${esc(id)}">Factuur voorbereiden</button>`;
  const total=lines=>euro.format(lines.reduce((sum,l)=>sum+Math.round(l.amount*100),0)/100);
- const summary=lines=>`${lines.length} regels · ${lines.reduce((s,l)=>s+l.qty,0)} stuks · ${total(lines)} excl. btw`;
+ const summary=lines=>{
+  const fees=lines.flatMap(l=>l.deposits||[]);
+  const products=lines.length+' regels · '+lines.reduce((s,l)=>s+l.qty,0)+' stuks · '+total(lines)+' excl. btw';
+  return fees.length?products+' + '+total(fees)+' statiegeld · Samen '+total([...lines,...fees])+' vóór btw':products;
+ };
  async function request(id,action='preview',lines=[],cancel=null){
   if(blocked())throw Error('Zet eerst de klantmodus uit.');
   const db=window.RALAB_ADMIN_AUTH?.client||(typeof supabaseClient!=='undefined'?supabaseClient:null);
@@ -27,7 +31,8 @@
      <span><b>${esc(l.product)}</b><br>${esc(l.orderNo)}${ref?`<br><small>${esc(ref)}</small>`:''}</span></label>
      ${l.reason?`<small style="color:#87511a">${esc(l.reason)}</small>`:''}</td>
      <td>${esc(l.slip||(l.shipment?'Deellevering':'Gereedgemeld'))}</td><td>${esc(l.qty)}</td>
-     <td style="white-space:nowrap">${l.price==null?'—':price.format(l.price)}</td><td style="white-space:nowrap"><b>${l.amount==null?'—':euro.format(l.amount)}</b></td></tr>`;
+     <td style="white-space:nowrap">${l.price==null?'—':price.format(l.price)}</td><td style="white-space:nowrap"><b>${l.amount==null?'—':euro.format(l.amount)}</b></td></tr>
+     ${(l.deposits||[]).map(f=>`<tr style="background:#edf6f3"><td>Statiegeld · ${esc(window.RALAB_PACKAGING.types[f.kind])}</td><td>${esc(f.slip)}</td><td>${f.qty}</td><td>${euro.format(f.price)}</td><td><b>${euro.format(f.amount)}</b></td></tr>`).join('')}`;
    }).join('')}</tbody></table></div>`;
  }
  async function open(id,selection=null,feedback=''){
@@ -55,7 +60,7 @@
     <summary style="cursor:pointer"><b>Concept ${esc(d.id.slice(0,8).toUpperCase())}</b> · ${esc(new Date(d.created).toLocaleDateString('nl-NL'))} · ${summary(d.lines)}</summary>
     ${table(d.lines)}<button type="button" class="btn small" data-bill-cancel="${i}">Concept annuleren en regels vrijgeven</button></details>`).join('')}
    <h3>Factuurregels</h3>
-   <p class="muted">Bij deelleveringen kies je per geregistreerde pakbon. Zonder leveringen geldt het gereedgemelde aantal. Controleer dat dit aantal ook geleverd is.</p>
+   <p class="muted">Bij deelleveringen kies je per geregistreerde pakbon. Zonder leveringen geldt het gereedgemelde aantal. Controleer dat dit aantal ook geleverd is. Statiegeld volgt de bijbehorende productregel automatisch.</p>
    ${table(lines,true,selection)}
    <div class="notice" style="margin:12px 0" data-bill-total aria-live="polite"></div>
    <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-bill-check>Ik heb de klant, levering, prijzen en eerdere facturen gecontroleerd.</label>`;

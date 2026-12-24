@@ -1,0 +1,55 @@
+const {PGlite}=require('@electric-sql/pglite'),fs=require('fs'),assert=require('node:assert/strict');
+(async()=>{
+const db=new PGlite(),cid='cus_1789046186535';
+await db.exec(`create role authenticated;create role anon;create schema auth;
+create function auth.uid() returns uuid language sql as $$select '11111111-1111-1111-1111-111111111111'::uuid$$;
+create function public.portal_is_admin() returns boolean language sql as $$select current_setting('test.admin',true)='on'$$;
+create function public.portal_current_customer_id() returns text language sql as $$select 'cus_1789046186535'::text$$;
+create table public.planner_orders_v2(order_id text,order_no text,updated_at timestamptz,workspace_id text default 'ralabaster',deleted boolean default false,data jsonb default '{}');
+create table public.planner_tasks_v2(task_id text,order_id text,workspace_id text default 'ralabaster',deleted boolean default false,data jsonb default '{}');
+create table public.production_sessions(task_id text,order_id text,workspace_id text default 'ralabaster');
+create table public.production_task_progress(task_id text,order_id text,workspace_id text default 'ralabaster');
+insert into planner_orders_v2(order_id,data) values('old','{"customerId":"cus_1789046186535"}');`);
+await db.exec(fs.readFileSync(process.argv[2],'utf8'));
+
+await db.exec(fs.readFileSync(process.argv[3],'utf8'));
+await db.exec("create table public.planner_shared_state(workspace_id text,data jsonb);grant select,update on planner_orders_v2 to authenticated;grant select on planner_shared_state to authenticated;grant usage on schema auth to authenticated;");
+const delivery=fs.readFileSync('supabase/migrations/20261112111938_order_overdelivery.sql','utf8');
+await db.exec(delivery.slice(0,delivery.indexOf('create or replace function planner_recovery')));
+await db.exec(fs.readFileSync(process.argv[4],'utf8'));
+for(const id of ['a','b','c','d','e']){
+ const data={id,orderNo:id,customerId:'cust',customerName:'Client',orderGroupId:'g',product:'Lamp',qty:5,completedQty:5,status:id==='e'?'confirmed':'completed',saleUnit:10};
+ await db.query("insert into planner_orders_v2(order_id,order_no,data) values ($1,$1,$2)",[id,data]);
+}
+const pack=async(ids,counts=null,group=false)=>(await db.query("select public.planner_packing_deposits($1,'',$2,$3) as r",[JSON.stringify(ids.map(id=>({id,amount:5}))),counts?JSON.stringify(counts):null,group])).rows[0].r;
+const counts={crate:2,rim:3,pallet:1};
+const get=async(action='get',v={})=>(await db.query("select public.planner_customer_terms('cust',null,$1,$2) as r",[action,JSON.stringify(v)])).rows[0].r;
+const invoice=async(op='preview',lines=[],id=null)=>(await db.query("select public.planner_invoice_prepare('a',$1,$2,$3) as r",[op,JSON.stringify(lines),id])).rows[0].r;
+await db.exec("set role authenticated");await assert.rejects(pack(['a'],counts),/plannerbeheerders/);
+await db.exec("set test.admin='on'");
+const old=(await invoice()).lines;
+const existing=await invoice('reserve',[old[1]]);
+const first=await pack(['a','b'],counts,true);
+assert.equal((await pack(['b','a'],counts,true)).reference,first.reference);
+assert.deepEqual((await pack(['a','b'],null,true)).counts,counts);
+await assert.rejects(pack(['b'],counts),/andere pakbon/);
+await assert.rejects(pack(['a','b'],{...counts,pallet:2},true),/andere aantallen/);
+assert.equal((await get()).crates.amount,120);
+assert.deepEqual((await invoice()).drafts[0].lines[0].deposits.map(x=>x.amount),[40,60,20]);
+await invoice('cancel',[],existing.id);
+const fresh=(await invoice()).lines;
+await invoice('reserve',fresh.slice(0,2));assert.equal((await invoice()).drafts[0].lines.flatMap(x=>x.deposits||[]).length,3);
+await pack(['c'],counts);
+await assert.rejects(invoice('reserve',[old[2]]),/gewijzigd/);
+const ret=(kind,n)=>get('crate',{id:crypto.randomUUID(),qty:n,reference:'RET-01',kind,revision:2});
+await assert.rejects(ret('pallet',-3),/slechts/);
+const after=await ret('rim',-2);assert.equal(after.types.rim.balance,4);assert.equal(after.types.pallet.balance,2);assert.equal(after.crates.amount,200);
+const rid=crypto.randomUUID();
+const partial=async quantities=>(await db.query("select public.planner_delivery_with_deposits('e',2,0,$1,'',false,$2) as r",[rid,JSON.stringify(quantities)])).rows[0].r;
+await assert.rejects(partial({...counts,rim:-1}),/geheel aantal/);
+assert.equal((await get()).crates.amount,200);
+const receipt=await partial(counts);assert.equal(receipt.order.deliveredQty,2);
+await partial(counts);assert.equal((await get()).crates.amount,320);
+assert.equal((await invoice()).lines.find(l=>l.id==='e').deposits.length,3);
+console.log('PASS group replay, existing draft, cancellation, preview conflicts, separate returns, atomic partial delivery and retries');
+await db.close()})().catch(e=>{console.error(e.message,e.where,e.position,e.stack?.slice(0,350));process.exitCode=1});

@@ -5,7 +5,7 @@
  const mode=()=>window.RALAB_CUSTOMER_MODE?.active?.()||document.documentElement.dataset.customerMode==='on';
  const db=()=>window.RALAB_ADMIN_AUTH?.client||(typeof supabaseClient!=='undefined'?supabaseClient:null);
  const customers=()=>state.customers||[];
- const button=(cid,oid='')=>!cid||mode()?'':`<button type="button" class="btn small" data-internal-finance data-agree-customer="${esc(cid)}" data-agree-order="${esc(oid)}">${oid?'Ordercontrole':'Klantafspraken'} &amp; kratten</button>`;
+ const button=(cid,oid='')=>!cid||mode()?'':`<button type="button" class="btn small" data-internal-finance data-agree-customer="${esc(cid)}" data-agree-order="${esc(oid)}">${oid?'Ordercontrole':'Klantafspraken'} &amp; emballage</button>`;
  const now=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Amsterdam'});
  async function call(cid,oid,action='get',values={}){
   if(mode()||!db()?.rpc)throw Error('Log online in als plannerbeheerder.');
@@ -51,21 +51,23 @@
    ${submit('Betaalcontrole vastleggen')}</form>`;
  }
  function crates(d){
-  const c=d.crates;
-  return `<section class="panel" style="padding:14px;margin-top:12px"><h3>Retourkratten · € 20 per krat</h3>
-   <div class="notice">Uitgegeven ${c.out} · Retour ${c.back} · <b>Open ${c.balance} kratten · ${money(c.amount)}</b></div>
-   <form data-action="crate"><div class="grid3"><label class="field">Beweging<select class="input" name="direction"><option value="1">Uitgaand</option><option value="-1">Retour ontvangen</option></select></label>
-   ${field('qty','Aantal kratten','','type="number" min="1" max="10000" required')}
+  const c=d.crates,types=window.RALAB_PACKAGING.types;
+  return `<section class="panel" style="padding:14px;margin-top:12px"><h3>Emballage · € 20 statiegeld per stuk</h3>
+   <table style="width:100%"><thead><tr><th>Type</th><th>Uit</th><th>Retour</th><th>Open</th><th>Statiegeld</th></tr></thead><tbody>
+   ${Object.entries(types).map(([key,title])=>{const x=d.types?.[key]||{};return `<tr><td>${title}</td><td>${x.issued||0}</td><td>${x.returned||0}</td><td><b>${x.balance||0}</b></td><td>${money(x.amount||0)}</td></tr>`}).join('')}</tbody></table>
+   <div class="notice"><b>Totaal openstaand statiegeld · ${money(c.amount)}</b></div>
+   <form data-action="crate"><label class="field">Type emballage<select class="input" name="kind"><option value="crate">Retourkrat</option><option value="rim">Palletrand</option><option value="pallet">Europallet</option></select></label><div class="grid3"><label class="field">Beweging<select class="input" name="direction"><option value="1">Uitgaand</option><option value="-1">Retour ontvangen</option></select></label>
+   ${field('qty','Aantal stuks','','type="number" min="1" max="10000" required')}
    ${field('reference','Unieke pakbon- of retourbonreferentie','','maxlength="120" required')}</div>
-   <p data-deposit></p>${submit('Kratbeweging boeken')}</form>
-   <p class="muted">Saldo vanaf de eerste boeking. Registreer een gezamenlijke pakbon één keer. Er wordt geen factuur of betaling aangemaakt.</p>
-   ${d.history.length?`<details><summary>Laatste ${d.history.length} bewegingen</summary><table><thead><tr><th>Datum</th><th>Bon</th><th>Beweging</th><th>Statiegeld</th></tr></thead><tbody>${d.history.map(r=>`<tr><td>${new Date(r.recorded_at).toLocaleDateString('nl-NL')}</td><td>${esc(r.reference)}</td><td>${r.movement>0?'Uitgaand':'Retour'} × ${Math.abs(r.movement)}</td><td>${money(r.movement*r.unit_eur)}</td></tr>`).join('')}</tbody></table></details>`:''}</section>`;
+   <p data-deposit></p>${submit('Emballage boeken')}</form>
+   <p class="muted">Uitgifte via een pakbon wordt automatisch geboekt. Gebruik dit formulier voor retouren en losse correcties. Handmatige boekingen wijzigen geen factuurconcept.</p>
+   ${d.history.length?`<details><summary>Laatste ${d.history.length} bewegingen</summary><table><thead><tr><th>Datum</th><th>Bon</th><th>Beweging</th><th>Statiegeld</th></tr></thead><tbody>${d.history.map(r=>`<tr><td>${new Date(r.recorded_at).toLocaleDateString('nl-NL')}</td><td>${esc(r.reference)}<br>${esc(types[r.kind||"crate"])}</td><td>${r.movement>0?'Uitgaand':'Retour'} × ${Math.abs(r.movement)}</td><td>${money(r.movement*r.unit_eur)}</td></tr>`).join('')}</tbody></table></details>`:''}</section>`;
  }
  async function open(cid,oid){
   if(mode())return;
   const opts=customers().filter(c=>!c.deleted).sort((a,b)=>String(a.name).localeCompare(b.name));
   const order=oid&&state.orders?.find(o=>o.id===oid);
-  showModal(`<div class="modalhead"><h3>Klantafspraken &amp; kratten ${order?esc(order.orderNo):''}</h3></div><div class="modalbody" data-agreement-panel data-internal-finance>
+  showModal(`<div class="modalhead"><h3>Klantafspraken &amp; emballage ${order?esc(order.orderNo):''}</h3></div><div class="modalbody" data-agreement-panel data-internal-finance>
    ${oid?`<b>${esc(order?.customerName||opts.find(c=>c.id===cid)?.name)} · ${esc(order?.product)}</b>`:`<label class="field">Klant<select class="input" data-agreement-picker><option value="">Kies een klant…</option>${opts.map(c=>`<option value="${esc(c.id)}" ${c.id===cid?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>`}
    <p role="status"></p><div data-agreement-content></div></div><div class="modalfoot"><button type="button" class="btn" data-agreement-close>Sluiten</button></div>`);
   const root=document.querySelector('[data-agreement-panel]'),panel=root.querySelector('[data-agreement-content]'),status=root.querySelector('[role=status]'),picker=root.querySelector('select');
@@ -80,9 +82,9 @@
    status.textContent=msg;const total=Number(order?.totalSale??order?.qty*order?.saleUnit);
    const advance=Math.round(total*Number(d.orderTerms?.deposit))/100;
    panel.innerHTML=(advance>0?`<p>Orderwaarde ${money(total)} excl. btw · Aanbetaling ${money(advance)} · Restant na aanbetaling ${money(total-advance)}. Controleer de werkelijke betaling in SnelStart.</p>`:'')+(oid?orderForm(d):'')+credit(d)+settings(d)+crates(d);
-   const movement=panel.querySelector('[data-action=crate]'),check=panel.querySelector('[data-action=checks]');
+   const types=window.RALAB_PACKAGING.types,movement=panel.querySelector('[data-action=crate]'),check=panel.querySelector('[data-action=checks]');
    const amount=()=>Number(movement.elements.direction.value)*Number(movement.elements.qty.value);
-   movement.oninput=()=>movement.querySelector('[data-deposit]').textContent='Statiegeld '+money(amount()*20)+' · Nieuw saldo '+(d.crates.balance+amount())+' kratten';
+   movement.oninput=()=>movement.querySelector('[data-deposit]').textContent='Statiegeld '+money(amount()*20)+' · Nieuw saldo '+((d.types?.[movement.elements.kind.value]?.balance||0)+amount())+' stuks · '+types[movement.elements.kind.value];
    if(check){
     const due=(v,n)=>{if(!v)return '—';const date=new Date(v+'T12:00:00');date.setDate(date.getDate()+Number(n));return date.toLocaleDateString('nl-NL')};
     check.oninput=()=>{check.querySelector('[data-deadlines]').textContent='Kwaliteitscontrole uiterlijk '+due(check.elements.received.value,d.orderTerms.inspection)+' · Betalen uiterlijk '+due(check.elements.invoice.value,d.orderTerms.payment)};
@@ -100,8 +102,8 @@
     }else if(op==='credit')v.credit=fields.credit;
     else{
      if(!fields.reference.trim())return alert('Geef een bonreferentie op.');
-     Object.assign(v,{id:crypto.randomUUID(),qty:amount(),reference:fields.reference.trim()});
-     if(!confirm((v.qty>0?'Uitgaand':'Retour')+' × '+Math.abs(v.qty)+' · '+money(20*v.qty)+' · '+v.reference+' registreren?'))return;
+     Object.assign(v,{id:crypto.randomUUID(),kind:fields.kind,qty:amount(),reference:fields.reference.trim()});
+     if(!confirm((v.qty>0?'Uitgaand':'Retour')+' '+types[v.kind]+' × '+Math.abs(v.qty)+' · '+money(20*v.qty)+' · '+v.reference+' registreren?'))return;
     }
     panel.dataset.busy='1';if(picker)picker.disabled=true;panel.querySelectorAll('button').forEach(b=>b.disabled=true);
     try{
@@ -119,7 +121,7 @@
    const result=await call(null,null,'gate',{ids:orders.map(o=>o.id),shipping});
    for(const o of orders){
     const missing=result.holds?.[o.id];
-    if(missing){alert(o.orderNo+' · Geblokkeerd. Controleer '+missing+' via Ordercontrole & kratten.');return false}
+    if(missing){alert(o.orderNo+' · Geblokkeerd. Controleer '+missing+' via Ordercontrole & emballage.');return false}
    }
    return true;
   }catch(e){alert(e.message);return false}
