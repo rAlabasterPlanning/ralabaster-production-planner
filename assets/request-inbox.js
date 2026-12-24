@@ -7,6 +7,26 @@ const root=()=>document.getElementById('view-requests'),db=()=>window.RALAB_ADMI
 const S=()=>{try{return state}catch{return null}};
 let items=[],reviews=[],customers=[],selected='',filter='open',page=0,busy=false;
 const key=x=>`${x.source}:${x.id}`,review=x=>reviews.find(r=>r.source===x.source&&r.request_id===x.id)||{};
+function portalNumber(x,s){
+ const name=customers.find(c=>c.customer_id===x.customer_id)?.company_name||s.customers?.find(c=>c.id===x.customer_id)?.name;
+ const code=String(name||'').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,4);
+ if(!code)throw Error('Koppel eerst een klant met een herkenbare bedrijfsnaam.');
+ const day=new Intl.DateTimeFormat('nl-NL',{day:'2-digit',month:'2-digit',timeZone:'Europe/Amsterdam'}).format(new Date(x.created_at)).replace(/\D/g,'');
+ const base='PA+'+code+'+'+day;
+ const used=new Set([...reviews.map(r=>r.quote_no),...(s.quotes||[]).map(q=>q.quoteNo||q.orderNo),...(s.orders||[]).map(o=>o.orderNo)]);
+ let n=1,no=base;
+ while(used.has(no))no=base+'-'+String(++n).padStart(2,'0');
+ return no;
+}
+function validCustomer(no,customerId){
+ if(!/^(PA\+|AAN-)/.test(no))return true;
+ const q=S()?.quotes?.find(q=>(q.quoteNo||q.orderNo)===no);
+ const request=items.find(x=>key(x)===q?.sourceRequest)||items.find(x=>review(x).quote_no===no);
+ const owner=request?.customer_id||q?.customerId;
+ if(owner&&owner===customerId)return true;
+ alert('Dit aanvraagnummer hoort bij een andere of onbekende klant. Start voor deze klant een nieuwe calculatie.');
+ return false;
+}
 function quote(x){const no=review(x).quote_no;return(S()?.quotes||[]).find(q=>q.sourceRequest===key(x)||String(q.quoteNo||q.orderNo)==='AAN-'+x.id||(no&&String(q.quoteNo||q.orderNo)===String(no)))||null}
 function requestActions(x){const q=quote(x);if(!q)return '';const orders=(S()?.orders||[]).filter(o=>!o.deleted&&(o.id===q.orderId||o.sourceQuoteLineId===q.id||o.sourceQuoteNo===(q.quoteNo||q.orderNo)));return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn" type="button" data-inbox-quote="'+esc(key(x))+'">Offerte / klantakkoord</button>'+orders.map(o=>'<button class="btn primary" type="button" data-inbox-order="'+esc(o.id)+'">Productieorder '+esc(o.orderNo)+'</button>').join('')+'</div>'}
 function linkedOrder(q){if(!q)return null;return q.orderId||(S()?.orders||[]).find(o=>o.sourceQuoteLineId===q?.id||o.sourceQuoteNo===q?.quoteNo)?.id}
@@ -48,7 +68,7 @@ async function calculate(x){
  if(!q){
   let customerId=x.customer_id||v.customer_id;
   if(!customerId){const matches=(s.customers||[]).filter(c=>String(c.email||'').toLowerCase()===String(x.data.email||'').toLowerCase());if(matches.length===1)customerId=matches[0].id;else throw Error('Koppel eerst de relatie via Acquisitie, of maak een klant met het e-mailadres uit de aanvraag aan.');}
-  const no=`AAN-${x.id}`,existing=(s.quotes||[]).find(q=>q.quoteNo===no);
+  const no=x.source==='portal'?portalNumber(x,s):`AAN-${x.id}`,existing=(s.quotes||[]).find(q=>q.quoteNo===no);
   await saveReview(x,{quote_no:no,status:'reviewing'});
   q=existing||{id:`q_request_${x.id}`,quoteNo:no,orderNo:no,sourceRequest:key(x),lineNo:1,customerId,name:v.product_name,qty:v.quantity,customerDescription:x.description||'',project:[x.description,v.dimensions,v.material].filter(Boolean).join('\n'),deadline:v.requested_delivery_date,customerReadyDate:v.requested_delivery_date,estimatedReadyDate:v.requested_delivery_date,ops:[],materialCost:0,materialMode:'unit',marginMode:'factor',marginValue:3,saleUnit:0,total:0,status:'concept',created:new Date().toISOString().slice(0,10)};
   if(!existing){s.quotes=s.quotes||[];
@@ -77,5 +97,5 @@ document.addEventListener('click',e=>{
 // Read only small counters in the background; never overwrite an open editor.
 async function count(){if(!db()||!root().classList.contains('hidden')||document.hidden)return;try{const {data,error}=await db().rpc('planner_new_request_count');if(error)throw error;document.querySelector('[data-request-count]').textContent=Number(data)?`(${Number(data)})`:''}catch{document.querySelector('[data-request-count]').textContent='(!)'}}
 setTimeout(count,2500);setInterval(count,60000);
-window.RALAB_REQUEST_INBOX={refresh};
+window.RALAB_REQUEST_INBOX={refresh,validCustomer};
 })();

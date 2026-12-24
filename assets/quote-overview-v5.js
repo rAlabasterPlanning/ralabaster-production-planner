@@ -42,7 +42,7 @@ function setStatus(no,status){
 }
 function sentOf(lines){return lines[0]?.sentAt||lines[0]?.quotationSentAt||''}
 const visibilityBusy=new Set();
-function isPortalRequest(lines){return lines.length>0&&lines.every(q=>String(q.sourceRequest||'').startsWith('portal:')&&String(q.quoteNo||'').startsWith('AAN-'))}
+function isPortalRequest(lines){return lines.length>0&&lines.every(q=>String(q.sourceRequest||'').startsWith('portal:')&&/^(AAN-|PA\+)/.test(String(q.quoteNo||'')))}
 function portalVisibilityCell(g){
  if(isPortalRequest(g.lines))return '<span class="muted" title="Deze portaalaanvraag staat nog niet als offerte in het klantportaal.">Aanvraag – nog geen offerte</span>';
  const q=g.lines[0];return `<label style="display:flex;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" data-quote-portal-visible="${esc(g.no)}" data-customer-id="${esc(q.customerId)}" ${g.lines.every(q=>q.portalVisible!==false)?'checked':''} ${visibilityBusy.has(JSON.stringify([q.customerId,g.no]))?'disabled':''}> Zichtbaar in klantportaal</label>`;

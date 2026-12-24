@@ -41,7 +41,7 @@ test('request inbox keeps originals, persists additions, reuses quotation, and r
  assert.equal(tables.planner_request_reviews[0].data.quantity,20);assert.equal(original.quantity,10);
  w.__RALAB_LAST_SYNC_ERROR='existing order sync failed';d.querySelector('[data-inbox-calculate]').click();await f.wait(30);assert.match(d.querySelector('[data-inbox-message]').textContent,/niet synchroniseren/);assert.equal(f.state().quotes.filter(q=>q.sourceRequest).length,0);delete w.__RALAB_LAST_SYNC_ERROR;
  d.querySelector('[data-inbox-calculate]').click();await f.wait(250);
- const q=f.state().quotes.find(q=>q.sourceRequest);assert.equal(q.name,'Lamp revised');assert.equal(q.qty,20);assert.doesNotMatch(q.project,/INTERNAL ONLY/);
+ const q=f.state().quotes.find(q=>q.sourceRequest);assert.equal(q.quoteNo,'PA+CUST+1910');assert.equal(q.name,'Lamp revised');assert.equal(q.qty,20);assert.doesNotMatch(q.project,/INTERNAL ONLY/);
  assert.equal(d.querySelector('#cName').value,'Lamp revised');
  d.querySelector('[data-view="requests"]').click();await f.wait(50);d.querySelector('[data-inbox-open]').click();
  d.querySelector('[data-inbox-calculate]').click();await f.wait(250);assert.equal(f.state().quotes.filter(q=>q.sourceRequest).length,1);
@@ -94,4 +94,15 @@ test('direct web-order acceptance creates production once and reopens that same 
  await w.RALAB_PORTAL_ADMIN.acceptOrder(web.id,{disabled:false});
  const created=f.state().orders.filter(o=>o.portalOrderId===web.id);assert.equal(created.length,1);assert.equal(created[0].customerName,'NILA');assert.match(created[0].note,/bronzen afdekplaat/);assert.equal(created[0].needsCalculation,true);assert.equal(opened,created[0].id);assert.equal(updates,1);
  await w.RALAB_PORTAL_ADMIN.acceptOrder(web.id,{disabled:false});assert.equal(f.state().orders.filter(o=>o.portalOrderId===web.id).length,1);assert.equal(opened,created[0].id);assert.equal(updates,1);
+});
+test('PA uses four company characters, Amsterdam date and a free suffix, and prevents customer mix-ups',()=>{
+ const state={customers:[{id:'a',name:'NILA Poetry of Light'}],quotes:[{customerId:'a',sourceRequest:'portal:test',quoteNo:'PA+NILA+0812'}],orders:[{orderNo:'PA+NILA+0812-02'}]};
+ const ctx=vm.createContext({state,window:{},document:{addEventListener(){}},alert(){},setTimeout(){},setInterval(){}});
+ vm.runInContext(fs.readFileSync(require.resolve('../assets/request-inbox.js'),'utf8').replace('window.RALAB_REQUEST_INBOX={refresh,','window.RALAB_REQUEST_INBOX={portalNumber,refresh,'),ctx);
+ const api=ctx.window.RALAB_REQUEST_INBOX;
+ assert.equal(api.portalNumber({customer_id:'a',created_at:'2026-12-07T23:15:00Z'},state),'PA+NILA+0812-03');
+ assert.equal(api.validCustomer('PA+NILA+0812','a'),true);
+ assert.equal(api.validCustomer('PA+NILA+0812','b'),false);
+ assert.equal(api.validCustomer('AAN-unknown','b'),false);
+ assert.equal(api.validCustomer('20261224-01','b'),true);
 });
