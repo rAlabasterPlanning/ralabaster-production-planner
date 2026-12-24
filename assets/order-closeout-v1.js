@@ -107,6 +107,19 @@
    ${finishMode?'':`<label class="field">E-mailadres voor de pakbon<input type="text" inputmode="email" class="input" data-group-email value="${esc(email)}"></label><div role="status" data-group-message class="muted">Open het .eml-bestand in Outlook om de mail te controleren en te versturen.</div>`}
    </div><div class="modalfoot" style="flex-wrap:wrap"><button type="button" class="btn" data-closeout-cancel>Annuleren</button><div class="spacer"></div>${finishMode?'':'<button type="submit" class="btn primary" data-group-outlook>Outlook-concept met PDF</button>'}<button class="btn primary" type="submit">${finishMode?'Selectie gereedmelden':'Pakbon downloaden (PDF)'}</button></div></form>`);
   const form=document.getElementById('groupAction'),box=form.querySelector('[data-group-lines]');
+  if(!finishMode&&window.RALAB_INVOICE_DRAFTS){
+   const invoice=document.createElement('button');invoice.type='button';invoice.className='btn';invoice.textContent='Factuur voorbereiden';
+   invoice.setAttribute('data-internal-finance','');invoice.dataset.groupInvoice='';
+   form.querySelector('.modalfoot .spacer').after(invoice);
+   invoice.onclick=()=>{
+    const chosen=selected();
+    if(chosen.some(r=>r.amount()!==num(r.o.completedQty)||num(r.o.deliveredQty)>0||!closed(r.o))){
+     if(!confirm('De pakbonselectie wijkt af van de geregistreerde aantallen. Open de factuurcontrole zonder voorselectie en controleer de geboekte leveringen?'))return;
+     window.RALAB_INVOICE_DRAFTS.open(id,[]);return;
+    }
+    window.RALAB_INVOICE_DRAFTS.open(id,chosen.map(r=>r.o.id));
+   };
+  }
   const rows=orders.map((o,i)=>{
    const left=remaining(o),qty=finishMode?num(o.qty):left;
    const reason=finishMode&&closed(o)?'Al afgerond':o.quantityPending||!Number.isSafeInteger(num(o.qty))||num(o.qty)<1?'Controleer het orderaantal':
@@ -135,7 +148,7 @@
   function refresh(){
    rows.forEach(r=>{r.fields.hidden=r.fields.disabled=!r.pick.checked});
    const list=selected();form.querySelector('[data-group-total]').textContent=list.length+' van '+orders.length+' producten · '+list.reduce((s,r)=>s+r.amount(),0)+' stuks';
-   form.querySelectorAll('[type=submit]').forEach(b=>b.disabled=!list.length);
+   form.querySelectorAll('[type=submit],[data-group-invoice]').forEach(b=>b.disabled=!list.length);
   }
   form.addEventListener('input',refresh);refresh();
   let cachedSlip,signature;
