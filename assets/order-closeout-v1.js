@@ -78,23 +78,60 @@
   label(323,586,'Datum',new Date(o.deliveryDate||Date.now()).toLocaleDateString('nl-NL',{timeZone:'Europe/Amsterdam'}));label(438,586,'Ordernummer',o.originalOrderNo||o.orderNo||'-',22);
   label(323,536,'Klantreferentie',o.customerReference||o.customerRef||o.reference||'-');label(438,536,'Project',o.project||'-',22);
   text(45,473,9,'GELEVERDE ARTIKELEN',true,green);
-  fill(45,438,505,27,dark);text(57,448,9,'OMSCHRIJVING',true,'1 1 1');text(401,448,9,'VERPAKKING',true,'1 1 1');text(516,448,9,'AANTAL',true,'1 1 1');
+  fill(45,438,505,27,dark);text(57,448,9,'OMSCHRIJVING',true,'1 1 1');text(401,448,9,'VERPAKKING',true,'1 1 1');text(500,448,9,'AANTAL',true,'1 1 1');
   fill(45,379,505,59,light);
   wrap(o.product||'-',55).slice(0,3).forEach((v,i)=>text(57,416-i*14,10,v,i===0,dark));
-  text(401,416,10,String(o.packages||'-'),false,ink);text(516,416,11,String(num(o.completedQty)||num(o.qty)),true,dark);
+  text(401,416,10,String(o.packages||'-'),false,ink);text(500,416,11,String(num(o.completedQty)||num(o.qty)),true,dark);
   line(45,379,550,379,.8,green);
-  if(o.deliveryDate)text(45,363,9,`Deze levering: ${o.completedQty} / ${o.orderedQty} besteld - backorder na deze levering: ${o.backorderQty}${o.overdeliveryQty?` - overlevering: ${o.overdeliveryQty} stuks`:''}`,false,ink);
-  text(45,348,9,'OPMERKING BIJ LEVERING',true,green);fill(45,269,505,63,'0.975 0.976 0.972');
-  wrap(o.deliveryNote||'Geen bijzonderheden.',78).slice(0,4).forEach((v,i)=>text(57,307-i*14,9.5,v,false,ink));
-  text(45,224,9,'ONTVANGSTBEVESTIGING',true,green);text(45,199,8.5,'Naam ontvanger',false,muted);text(244,199,8.5,'Datum',false,muted);text(373,199,8.5,'Handtekening',false,muted);
-  line(45,165,220,165,.7);line(244,165,345,165,.7);line(373,165,550,165,.7);
+  let history=[];
+  if(o.deliveryDate){
+   const shipped=num(o.completedQty??o.qty),ordered=num(o.orderedQty),remaining=num(o.backorderQty);
+   const total=ordered-remaining+num(o.overdeliveredQty??o.overdeliveryQty);
+   const previous=Math.max(0,total-shipped);
+   const number=p=>Number(/-DL(\d+)$/i.exec(p?.orderNo||'')?.[1]);
+   const entries=(S()?.orders||[]).find(order=>order.deliveries?.some(d=>d.id===o.id&&d.packing?.orderNo===o.orderNo))?.deliveries||[];
+   const index=entries.findIndex(d=>d.id===o.id);
+   const prior=entries.slice(0,Math.max(0,index)).filter(d=>!d.voidedAt||Date.parse(d.voidedAt)>Date.parse(o.deliveryDate));
+   // Reprints stop at this delivery. Never guess a breakdown if the ledger differs.
+   if(prior.every(d=>d.packing?.originalOrderNo===o.originalOrderNo)&&prior.reduce((sum,d)=>sum+num(d.qty),0)===previous){
+    history=prior.map((d,i)=>`Deellevering ${number(d.packing)||i+1}: ${num(d.qty)}x`);
+   }else if(previous)history.push(number(o)===2?`Deellevering 1: ${previous}x`:`Eerder geleverd: ${previous} stuks`);
+   history.push(`Deellevering ${number(o)||index+1||1}: ${shipped}x`);
+   const lines=history.length>4?[history.at(-1),'Volledig overzicht op de volgende pagina']:history;
+   lines.forEach((v,i)=>text(57,361-i*15,10,v,v===history.at(-1),dark));
+   text(316,361,10,`Besteld: ${ordered} stuks`,false,ink);
+   text(316,346,10,`Totaal geleverd: ${previous+shipped} stuks`,false,ink);
+   text(316,330,11,`Nog te leveren: ${remaining} stuks`,true,green);
+   if(o.overdeliveryQty)text(316,315,9,`Extra bij deze levering - overlevering: ${o.overdeliveryQty} stuks`,false,ink);
+   line(45,306,550,306,.6,green);
+  }
+  const shift=o.deliveryDate?60:0;
+  text(45,348-shift,9,'OPMERKING BIJ LEVERING',true,green);fill(45,269-shift,505,63,'0.975 0.976 0.972');
+  wrap(o.deliveryNote||'Geen bijzonderheden.',78).slice(0,4).forEach((v,i)=>text(57,311-shift-i*13,9.5,v,false,ink));
+  text(45,199,9,'ONTVANGSTBEVESTIGING',true,green);text(45,179,8.5,'Naam ontvanger',false,muted);text(244,179,8.5,'Datum',false,muted);text(373,179,8.5,'Handtekening',false,muted);
+  line(45,137,220,137,.7);line(244,137,345,137,.7);line(373,137,550,137,.7);
   line(45,77,550,77,.6);
   text(45,58,7.5,`${COMPANY.name}  |  ${COMPANY.address}, ${COMPANY.postal} ${COMPANY.city}  |  ${COMPANY.email}`,false,muted);
-  text(45,45,7.5,`BTW ${COMPANY.vat}  |  KvK ${COMPANY.coc}  |  ${COMPANY.phone}`,false,muted);text(531,45,7.5,'1 / 1',false,muted);
-  const stream=commands.join('\n'),objects=[null,'<< /Type /Catalog /Pages 2 0 R >>','', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
+  text(45,45,7.5,`BTW ${COMPANY.vat}  |  KvK ${COMPANY.coc}  |  ${COMPANY.phone}`,false,muted);const pages=1+(history.length>4?Math.ceil(history.length/36):0);
+  text(515,45,7.5,'1 / '+pages,false,muted);
+  const streams=[commands.join('\n')],objects=[null,'<< /Type /Catalog /Pages 2 0 R >>','', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
   let logoId=0;if(packingLogo){logoId=objects.length;objects.push(`<< /Type /XObject /Subtype /Image /Width 420 /Height 155 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${packingLogo.length} >>\nstream\n${packingLogo}\nendstream`)}
-  const contentId=objects.length;objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);const pageId=objects.length,resources=`/Font << /F1 3 0 R /F2 4 0 R >>${logoId?` /XObject << /Logo ${logoId} 0 R >>`:''}`;
-  objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << ${resources} >> /Contents ${contentId} 0 R >>`);objects[2]=`<< /Type /Pages /Count 1 /Kids [${pageId} 0 R] >>`;
+  for(let page=2;page<=pages;page++){
+   commands.length=0;
+   text(45,779,15,'DEELLEVERINGEN',true,green);
+   text(45,751,11,'Pakbon '+o.orderNo,true,dark);
+   line(45,735,550,735,1,green);
+   history.slice((page-2)*36,(page-1)*36).forEach((v,i)=>text(57,710-i*17,10,v,false,ink));
+   text(515,45,7.5,page+' / '+pages,false,muted);
+   streams.push(commands.join('\n'));
+  }
+  const kids=[];
+  for(const stream of streams){
+   const contentId=objects.length;objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);const pageId=objects.length,resources=`/Font << /F1 3 0 R /F2 4 0 R >>${logoId?` /XObject << /Logo ${logoId} 0 R >>`:''}`;
+  objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << ${resources} >> /Contents ${contentId} 0 R >>`);
+   kids.push(pageId+' 0 R');
+  }
+  objects[2]='<< /Type /Pages /Count '+pages+' /Kids ['+kids.join(' ')+'] >>';
   let result='%PDF-1.4\n',offsets=[0];for(let i=1;i<objects.length;i++){offsets.push(result.length);result+=`${i} 0 obj\n${objects[i]}\nendobj\n`}
   const start=result.length;result+=`xref\n0 ${objects.length}\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
   return new Uint8Array(Array.from(result,c=>c.charCodeAt(0)));
