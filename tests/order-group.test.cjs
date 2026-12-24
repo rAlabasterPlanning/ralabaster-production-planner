@@ -48,3 +48,23 @@ test('copy resets delivery history and recalculates only per-unit time',async t=
  assert.notEqual(o.orderGroupId,src.orderGroupId);assert.ok(!o.sourceQuoteNo);
  assert.deepEqual(Array.from(f.state().tasks.filter(x=>x.orderId===o.id),x=>x.estimate),[670,30]);
 });
+test('archived group opens from one completed record and downloads a single Outlook draft with selected items',async t=>{
+ const f=await setup(t),w=f.w,d=w.document;
+ const orders=f.state().orders.filter(o=>/^group[0-3]$/.test(o.id)).map(o=>({...o,closed:true,status:'completed',active:false}));
+ vm.runInContext('state.orders=['+JSON.stringify(orders[0])+'];RALAB_PERFORMANCE.invalidate()',f.ctx);
+ w.RALAB_ADMIN_AUTH={client:{from(){return {select(){return this},eq(){return this},data:orders.map(data=>({data}))}}}};
+ const downloads=[];w.URL.createObjectURL=file=>{downloads.push(file);return 'blob:test'};w.HTMLAnchorElement.prototype.click=()=>{};
+ await w.RALAB_COMPLETED_ORDER_ACTIONS.open('group0');await f.wait(40);
+ d.querySelector('[data-archived-group] button').click();
+ assert.match(d.querySelector('[data-group-total]').textContent,/18 stuks/);
+ const button=d.querySelector('[data-group-outlook]'),input=d.querySelector('[data-group-email]');
+ input.value='invalid';button.click();assert.equal(downloads.length,0);
+ input.value='shipping@example.test';d.querySelector('[data-pick]').click();button.click();await f.wait(25);
+ assert.equal(downloads.length,1);assert.equal(downloads[0].type,'message/rfc822');
+ const reader=new w.FileReader(),mail=await new Promise(resolve=>{reader.onload=()=>resolve(reader.result);reader.readAsText(downloads[0])});
+ assert.match(mail,/X-Unsent: 1\r\nTo: shipping@example.test/);
+ assert.equal(mail.match(/Content-Disposition: attachment/g).length,1);
+ const parts=mail.split('Content-Transfer-Encoding: base64\r\n\r\n').slice(1).map(s=>Buffer.from(s.split('\r\n--')[0],'base64').toString('latin1'));
+ for(const part of parts){assert.match(part,/12 stuks/);assert.match(part,/20261224-1-04/);assert.doesNotMatch(part,/20261224-1-01/)}
+ assert.equal(f.state().orders.length,1);
+});
