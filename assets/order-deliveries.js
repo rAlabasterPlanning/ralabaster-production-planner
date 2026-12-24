@@ -6,7 +6,7 @@
  const unitPrice=o=>o.saleUnit!=null?Number(o.saleUnit):Number(o.totalSale)/Number(o.qty),money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n);
  let current=null,busy=false;
  function controls(o){if(!Number.isSafeInteger(Number(o.qty))||Number(o.qty)<1||o.quantityPending||o.deleted)return'';
-  return `<button class="btn small" type="button" data-deliver-order="${esc(o.id)}">Deellevering / pakbonnen</button>${o.deliveries?.length?`<small style="display:block">${delivered(o)} van ${o.qty} geleverd · ${remaining(o)} in backorder${delivered(o)>Number(o.qty)?` · ${delivered(o)-Number(o.qty)} extra geleverd · te factureren: ${delivered(o)} stuks (${money(Number(o.billableRevenue)||delivered(o)*unitPrice(o))} excl. btw)`:""}</small>`:''}`;
+  return (window.RALAB_ORDER_CLOSEOUT?.groupControls?.(o)||"")+`<button class="btn small" type="button" data-deliver-order="${esc(o.id)}">Deellevering / pakbonnen</button>${o.deliveries?.length?`<small style="display:block">${delivered(o)} van ${o.qty} geleverd · ${remaining(o)} in backorder${delivered(o)>Number(o.qty)?` · ${delivered(o)-Number(o.qty)} extra geleverd · te factureren: ${delivered(o)} stuks (${money(Number(o.billableRevenue)||delivered(o)*unitPrice(o))} excl. btw)`:""}</small>`:''}`;
  }
  function open(id,loaded=false,initialQty=null,receipt=false){if(busy)return;const o=find(id);if(!o)return;
   const db=window.RALAB_ADMIN_AUTH?.client;

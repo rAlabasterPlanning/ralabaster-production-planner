@@ -520,14 +520,18 @@ function copyOrder(id){
  root.innerHTML=`<div class="modalback"><div class="modal" style="width:min(560px,92vw)"><div class="modalhead"><h3>Order kopiëren</h3></div><div class="modalbody">
    <p><b>${esc(src.orderNo||'')}</b> · ${esc(src.product||'')}</p>
    <label style="display:block;margin-top:10px"><b>Klantreferentie</b><input class="input" type="text" data-copy-customer-reference value="${esc(existingRef)}" placeholder="Klantreferentie" style="width:100%;margin-top:5px"></label>
+   <label style="display:block;margin-top:12px"><b>Aantal nieuwe order</b><input type="number" class="input" min="1" step="1" required data-copy-qty value="${Number(src.qty)||''}"></label>
+   <div class="muted">De kopie begint met 0 geleverd. Tijden per product worden aangepast aan het nieuwe aantal.</div>
    <label style="display:block;margin-top:12px"><b>Deadline</b><input class="input" type="date" data-copy-deadline style="width:100%;margin-top:5px"></label>
-   <div class="muted" style="margin-top:10px">De nieuwe order krijgt automatisch het volgende standaard ordernummer. Taken, volgorde, werkplekken en duren worden gekopieerd; planning en status niet.</div>
+   <div class="muted" style="margin-top:10px">De nieuwe order krijgt automatisch het volgende standaard ordernummer. Taken, volgorde, werkplekken en vaste tijden worden gekopieerd; planning en status niet.</div>
  </div><div class="modalfoot"><button class="btn" type="button" data-copy-cancel>Annuleren</button><div class="spacer"></div><button class="btn primary" type="button" data-copy-confirm="${esc(id)}">Kopiëren</button></div></div></div>`;
  return true;
 }
 function confirmCopyOrder(id){
  const s=S(),src=s?.orders?.find(o=>o.id===id&&!o.deleted);if(!s||!src)return false;
  const root=document.getElementById('modalRoot'),ref=String(root?.querySelector('[data-copy-customer-reference]')?.value||'').trim(),deadline=root?.querySelector('[data-copy-deadline]')?.value||'';
+ const qty=Number(root?.querySelector('[data-copy-qty]')?.value);
+ if(!Number.isSafeInteger(qty)||qty<1)return alert('Vul een geheel aantal van minimaal 1 in.');
  if(!deadline)return alert('Kies een deadline.');
  const now=Date.now(),newId='o_'+now,newNo=nextStandardOrderNo(),cloned=structuredClone(src);
  Object.assign(cloned,{
@@ -540,6 +544,17 @@ function confirmCopyOrder(id){
    planningDecision:'',planningDecisionAt:''
  });
  delete cloned.internalOrderNote;delete cloned.projectCartNumber;delete cloned.projectCartUpdatedAt;delete cloned.completedAt;delete cloned.deletedAt;delete cloned.productionSequence;delete cloned.packingSlipDraftAt;delete cloned.packingSlipSentAt;delete cloned.packingSlipFailureAt;delete cloned.packingSlipRecipient;delete cloned.packingSlipEvents;
+ // Copy the route without the original shipment, invoice or group identity.
+ for(const key of Object.keys(cloned)){
+   if(/^(packingSlip|invoice|deliveryNote|deliveryUpdated|deliveries|delivered|overdeliver|billable|completed|orderCompletion|postCalculation|financialCloseout|actualMaterial|actualExternal|sourceQuote|sourceRequest|portalRequest|quoteId|requestId|alabasterWait)/i.test(key))delete cloned[key];
+ }
+ Object.assign(cloned,{qty,quantityPending:false,closed:false,orderGroupId:'ogrp_'+now,createdAt:new Date(now).toISOString(),updatedAt:new Date(now).toISOString(),
+   completedQty:0,deliveredQty:0,deliveries:[],backorderQty:qty,overdeliveredQty:0,billableQty:0,billableRevenue:0,
+   customerReadyDate:deadline,totalSale:Math.round((Number(src.saleUnit??src.totalSale/src.qty)||0)*qty*100)/100});
+ for(const key of ['internalTargetDate','deadlineUpdatedAt','startWeightKg','startWeightUnitKg','endTotalWeightKg','endUnitWeightKg','yieldPct','packages','calculationId','calculationCompletedAt'])delete cloned[key];
+ if(cloned.costing){cloned.costing.qty=qty;cloned.costing.customerReadyDate=deadline}
+ if(src.costUnit!=null&&src.totalCost!=null)cloned.totalCost=Number(src.costUnit)*qty;
+ if(src.marginUnit!=null&&src.marginTotal!=null)cloned.marginTotal=Number(src.marginUnit)*qty;
  s.orders.push(cloned);
  const srcTasks=(s.tasks||[]).filter(t=>t.orderId===id&&!t.deleted).sort((a,b)=>(Number(a.seq)||0)-(Number(b.seq)||0));
  srcTasks.forEach((t,i)=>{
@@ -552,6 +567,9 @@ function confirmCopyOrder(id){
    delete nt.waitStartAt;delete nt.waitEndAt;delete nt.externalSentDate;delete nt.expectedReturnDate;
    delete nt.planningWeek;delete nt.planningSimulatedWeek;delete nt.planningWeekEarly;delete nt.planningLatestStartDate;
    delete nt.planningOrigin;delete nt.lockedPlanning;delete nt.manualPlanning;delete nt.assignedMachine;
+   const ops=src.costing?.ops||[],op=ops.find(x=>x.id&&x.id===t.opId)||ops.find(x=>x.name===t.name)||(ops.length===srcTasks.length?ops[i]:null);
+   if(qty!==Number(src.qty)&&op?.mode==='unit'&&Number(src.qty)>0&&Number(t.estimate)>0)nt.estimate=Math.max(1,Math.round(Number(t.estimate)*qty/Number(src.qty)));
+   delete nt.consumption;delete nt.stageCorrection;
    s.tasks.push(nt);
  });
  try{window.RALAB_PERFORMANCE?.invalidate?.()}catch(_){}
