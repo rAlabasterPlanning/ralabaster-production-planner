@@ -102,7 +102,7 @@
   showModal(`<div class="modalhead"><h3>${title} · ${esc(orders[0].customerName)}</h3></div>
    <form id="groupAction"><div class="modalbody">
    <p>${finishMode?'Controleer de nacalculatie per product. Alle open taken van de aangevinkte producten worden afgerond.':'Kies de producten en aantallen voor deze pakbon. Downloaden registreert geen levering. Gebruik Deellevering / pakbonnen om een levering te boeken.'}</p>
-   <div data-group-lines></div><p class="notice" data-group-total aria-live="polite"></p>
+   ${window.RALAB_AGREEMENTS?.button(orders[0].customerId,id)||""}<div data-group-lines></div><p class="notice" data-group-total aria-live="polite"></p>
    ${finishMode?'<label><input type="checkbox" required> Ik heb de aantallen, tijden, het verbruik en de prijzen van alle geselecteerde producten gecontroleerd.</label>':''}
    ${finishMode?'':`<label class="field">E-mailadres voor de pakbon<input type="text" inputmode="email" class="input" data-group-email value="${esc(email)}"></label><div role="status" data-group-message class="muted">Open het .eml-bestand in Outlook om de mail te controleren en te versturen.</div>`}
    </div><div class="modalfoot" style="flex-wrap:wrap"><button type="button" class="btn" data-closeout-cancel>Annuleren</button><div class="spacer"></div>${finishMode?'':'<button type="submit" class="btn primary" data-group-outlook>Outlook-concept met PDF</button>'}<button class="btn primary" type="submit">${finishMode?'Selectie gereedmelden':'Pakbon downloaden (PDF)'}</button></div></form>`);
@@ -155,6 +155,11 @@
   form.onsubmit=async e=>{
    e.preventDefault();const list=selected();
    if(!list.length||!form.isConnected||!form.reportValidity()||window.RALAB_CUSTOMER_MODE?.active?.())return;
+   if(window.RALAB_AGREEMENTS?.online()){
+    if(form.dataset.checking)return;form.dataset.checking="1";
+    const ok=await window.RALAB_AGREEMENTS.allow(list.map(r=>r.o),!finishMode);delete form.dataset.checking;
+    if(!ok||!form.isConnected||selected().length!==list.length||selected().some((r,i)=>r!==list[i])||!form.reportValidity())return;
+   }
    if(initial!==snapshot()){alert('De order is gewijzigd. Open de selectie opnieuw.');return}
    if(!finishMode){
     const lines=list.map(r=>({order:r.o,amount:r.amount()}));
@@ -356,12 +361,12 @@
  }
  function activate(button,e){
   if(!button)return false;e.preventDefault();e.stopImmediatePropagation();
-  if(button.hasAttribute('data-closeout-cancel'))closeModal();else if(button.dataset.closeoutOrderButton)open(button.dataset.closeoutOrderButton);else {const id=button.dataset.packingMailPdf||button.dataset.packingSharePdf||button.dataset.packingOutlook;const mode=button.hasAttribute('data-packing-outlook')?'outlook':button.hasAttribute('data-packing-share-pdf');window.RALAB_COMPLETED_ORDER_ACTIONS.bundle(id).then(async b=>{await packingLogoReady;delivery(id,mode,b.order)})}
+  if(button.hasAttribute('data-closeout-cancel'))closeModal();else if(button.dataset.closeoutOrderButton)open(button.dataset.closeoutOrderButton);else {const id=button.dataset.packingMailPdf||button.dataset.packingSharePdf||button.dataset.packingOutlook;const mode=button.hasAttribute('data-packing-outlook')?'outlook':button.hasAttribute('data-packing-share-pdf');window.RALAB_COMPLETED_ORDER_ACTIONS.bundle(id).then(async b=>{if(window.RALAB_AGREEMENTS?.online()&&!await window.RALAB_AGREEMENTS.allow([b.order],true))return;await packingLogoReady;delivery(id,mode,b.order)})}
   return true;
  }
  document.addEventListener('touchend',e=>{const button=e.target.closest?.('[data-closeout-order-button]');if(button)activate(button,e)},{capture:true,passive:false});
  document.addEventListener('click',e=>{activate(e.target.closest?.('[data-closeout-order-button],[data-closeout-cancel],[data-packing-mail-pdf],[data-packing-share-pdf],[data-packing-outlook]'),e)},true);
- document.addEventListener('submit',e=>{if(e.target.id!=='orderCloseoutForm')return;e.preventDefault();finish(e.target)},true);
+ document.addEventListener('submit',async e=>{if(e.target.id!=='orderCloseoutForm')return;e.preventDefault();const f=e.target;if(window.RALAB_AGREEMENTS?.online()&&!await window.RALAB_AGREEMENTS.allow([local(f.dataset.closeoutOrder)]))return;if(f.isConnected)finish(f)},true);
  document.addEventListener('change',e=>{if(e.target.id==='closeoutStartWeightMode')updateStartWeight(true)},true);
  document.addEventListener('input',e=>{if(e.target.id==='closeoutStartWeight'||e.target.id==='closeoutQty')updateStartWeight(false)},true);
  window.RALAB_ORDER_CLOSEOUT={archivedControls,groupControls,groupOpen,groupFile,open,finish,pdfBytes,file,emlBytes,delivery};
