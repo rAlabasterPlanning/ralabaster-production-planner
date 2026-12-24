@@ -1,0 +1,26 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
+const {fullApp}=require('./full-app-fixture.cjs');
+test('empty request offers production steps and keeps the selected route when reopened',async t=>{
+ const f=await fullApp(t),w=f.w,d=w.document;
+ vm.runInContext(`state.customers.push({id:'c-test',name:'Client'});state.quotes.push({id:'request-test',quoteNo:'AAN-test',orderNo:'AAN-test',sourceRequest:'portal:test',lineNo:1,customerId:'c-test',name:'ILU Floor 2',qty:1,customerReadyDate:'2027-01-28',materialCost:60,materialMode:'unit',marginMode:'factor',marginValue:3,saleUnit:0,total:0,status:'concept',ops:[]})`,f.ctx);
+ const open=async()=>{w.RALAB_QUOTE_CALC.open('AAN-test');await f.wait(370)};
+ const visible=()=>[...d.querySelectorAll('#view-calculation [data-opcheck]')].filter(el=>el.closest('tr').style.display!=='none');
+ await open();
+ assert.ok(d.getElementById('cuiLoadSteps'));
+ assert.ok(visible().length>5,'standard operations should be visible before selection');
+ const picked=visible().slice(1,3),ids=picked.map(el=>el.dataset.opcheck);
+ picked.forEach(el=>el.click());await f.wait(80);
+ d.getElementById('cuiLoadSteps').click();await f.wait(90);
+ assert.deepEqual(visible().map(el=>el.dataset.opcheck),ids);
+ assert.equal(d.getElementById('cName').value,'ILU Floor 2');
+ assert.equal(d.getElementById('cQty').value,'1');
+ assert.equal(d.getElementById('cMaterial').value,'60');
+ assert.equal(d.getElementById('cProductCustomerDate').value,'2027-01-28');
+ d.querySelector('[data-update-quote-calculation]').click();await f.wait(180);
+ const saved=f.state().quotes.filter(q=>q.quoteNo==='AAN-test');
+ assert.equal(saved.length,1);assert.deepEqual(Array.from(saved[0].ops,o=>o.id),ids);
+ await open();
+ assert.deepEqual(visible().map(el=>el.dataset.opcheck),ids);
+ d.getElementById('cuiEditSteps').click();assert.ok(visible().length>5);
+ assert.equal(visible().filter(el=>el.checked).length,2);
+});
