@@ -72,26 +72,43 @@ function openContractProductionPrompt(customerId,product){
  </div><div class="modalfoot"><button class="btn" type="button" onclick="closeModal()">Annuleren</button><div class="spacer"></div><button class="btn primary" type="button" data-contract-stock-confirm data-customer-id="${esc(customerId)}" data-product="${esc(product)}">Voorraadwerk toevoegen</button></div></div></div>`;
  return true;
 }
+// Customer order lists: use recorded shipment quantities, never production counts.
+function customerDeliverySummary(o){
+ const number=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Math.max(0,Number(v));
+ const ordered=o.quantityPending?null:number(o.qty);
+ const recorded=number(o.deliveredQty);
+ const deliveries=Array.isArray(o.deliveries)?o.deliveries.filter(d=>d&&!d.voidedAt):[];
+ const delivered=recorded??(deliveries.length?deliveries.reduce((n,d)=>n+(number(d.qty)??0),0):(o.active===false||o.status==='completed'?null:0));
+ const outstanding=ordered!==null&&delivered!==null?Math.max(0,ordered-delivered):null;
+ const total=Number(o.totalSale)||((Number(o.saleUnit)||0)*(Number(o.qty)||0));
+ const openValue=outstanding===null?null:ordered>0?total*outstanding/ordered:0;
+ return {ordered,delivered,outstanding,total,openValue};
+}
+function customerOrderCells(o){
+ const m=customerDeliverySummary(o),qty=v=>v===null?'—':esc(v),money=v=>v===null?'—':euro(v);
+ return `<td>${esc(o.product||'')}</td><td style="text-align:right">${qty(m.ordered)}</td><td style="text-align:right">${qty(m.delivered)}</td><td style="text-align:right"><b>${qty(m.outstanding)}</b></td><td>${esc(status(o))}</td><td>${esc(plannedReadyDate(o)||'—')}</td><td style="text-align:right;white-space:nowrap">${money(m.total)}</td><td style="text-align:right;white-space:nowrap">${money(m.openValue)}</td>`;
+}
+const customerOrderHeaders='<tr><th>Order</th><th>Product</th><th>Besteld</th><th>Geleverd</th><th>Openstaand</th><th>Status</th><th>Gepland gereed</th><th style="text-align:right">Orderwaarde</th><th style="text-align:right">Openstaande waarde</th></tr>';
 function openCustomer(id){
  const s=S(),cust=s?.customers?.find(c=>c.id===id);if(!cust)return false;
  const orders=customerOrders(id),open=orders.filter(o=>o.active!==false&&o.status!=='completed'),done=orders.filter(o=>o.active===false||o.status==='completed');
- const totalOpen=open.reduce((n,o)=>n+(Number(o.totalSale)||((Number(o.saleUnit)||0)*(Number(o.qty)||0))),0);
+ const totalOpen=open.reduce((n,o)=>{const value=customerDeliverySummary(o).openValue;return n===null||value===null?null:n+value},0);
  const totalAll=orders.reduce((n,o)=>n+(Number(o.totalSale)||((Number(o.saleUnit)||0)*(Number(o.qty)||0))),0);
- const rows=orders.map(o=>`<tr><td><button class="btn small" type="button" onclick="RALAB_ERP.openOrder('${o.id}')">${esc(o.orderNo||'')}</button></td><td>${esc(o.product||'')}</td><td>${Number(o.qty)||0}</td><td>${esc(status(o))}</td><td>${esc(plannedReadyDate(o)||'—')}</td><td style="text-align:right">${euro(Number(o.totalSale)||((Number(o.saleUnit)||0)*(Number(o.qty)||0)))}</td></tr>`).join('');
+ const rows=orders.map(o=>`<tr><td><button class="btn small" type="button" onclick="RALAB_ERP.openOrder('${o.id}')">${esc(o.orderNo||'')}</button></td>${customerOrderCells(o)}</tr>`).join('');
  const root=document.getElementById('modalRoot');if(!root)return false;
  root.innerHTML=`<div class="modalback"><div class="modal"><div class="modalhead"><h3>${esc(cust.name)}</h3></div><div class="modalbody">
  <div class="grid3"><div><b>Contact</b><br>${esc(cust.contact||'—')}</div><div><b>E-mail</b><br>${esc(cust.email||'—')}</div><div><b>Orders</b><br>${orders.length} totaal · ${open.length} lopend · ${done.length} afgerond</div></div>
- <div class="grid3" style="margin-top:12px"><div><b>Lopende orderwaarde</b><br>${euro(totalOpen)}</div><div><b>Totale orderwaarde</b><br>${euro(totalAll)}</div><div><b>Adres</b><br>${esc([cust.address,cust.country].filter(Boolean).join(', ')||'—')}</div></div>
- <h3 style="margin-top:18px">Orders</h3><div style="overflow:auto"><table><thead><tr><th>Order</th><th>Product</th><th>Aantal</th><th>Status</th><th>Gepland gereed</th><th style="text-align:right">Waarde</th></tr></thead><tbody>${rows||'<tr><td colspan="6">Geen orders voor deze klant.</td></tr>'}</tbody></table></div>
+ <div class="grid3" style="margin-top:12px"><div><b>Openstaande orderwaarde</b><br>${totalOpen===null?'—':euro(totalOpen)}</div><div><b>Totale orderwaarde</b><br>${euro(totalAll)}</div><div><b>Adres</b><br>${esc([cust.address,cust.country].filter(Boolean).join(', ')||'—')}</div></div>
+ <h3 style="margin-top:18px">Orders</h3><div style="overflow:auto"><table><thead>${customerOrderHeaders}</thead><tbody>${rows||'<tr><td colspan="9">Geen orders voor deze klant.</td></tr>'}</tbody></table></div>
  </div><div class="modalfoot"><button class="btn primary" type="button" data-customer-portal-preview="${esc(id)}">Klantweergave</button><button class="btn" type="button" data-customer-portal-invite="${esc(id)}">Stuur uitnodigingsmail</button> <button class="btn small" type="button" data-customer-portal-activity="${esc(id)}">Portaalactiviteit</button><button class="btn" type="button" data-customer-print="${esc(id)}">Print orderlijst</button><div class="spacer"></div><button class="btn" type="button" onclick="closeModal()">Sluiten</button></div></div></div>`;
  return true;
 }
 function printCustomerOrders(id){
  const s=S(),cust=s?.customers?.find(c=>c.id===id);if(!cust)return false;
  const orders=customerOrders(id);
- const rows=orders.map(o=>`<tr><td>${esc(o.orderNo||'')}</td><td>${esc(o.product||'')}</td><td>${Number(o.qty)||0}</td><td>${esc(status(o))}</td><td>${esc(plannedReadyDate(o)||'—')}</td><td style="text-align:right">${euro(Number(o.totalSale)||((Number(o.saleUnit)||0)*(Number(o.qty)||0)))}</td></tr>`).join('');
+ const rows=orders.map(o=>`<tr><td>${esc(o.orderNo||'')}</td>${customerOrderCells(o)}</tr>`).join('');
  const w=window.open('','_blank');if(!w)return false;
- w.document.write(`<html><head><title>Orders - ${esc(cust.name)}</title><style>body{font-family:Arial;margin:28px}h1{font-size:24px}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left}th{background:#f4f4f4}</style></head><body><h1>${esc(cust.name)} - orders</h1><p>${esc(cust.contact||'')} ${cust.email?'· '+esc(cust.email):''}</p><table><thead><tr><th>Order</th><th>Product</th><th>Aantal</th><th>Status</th><th>Gepland gereed</th><th>Waarde</th></tr></thead><tbody>${rows||'<tr><td colspan="6">Geen orders.</td></tr>'}</tbody></table><script>setTimeout(()=>window.print(),250)<\/script></body></html>`);w.document.close();return true;
+ w.document.write(`<html><head><title>Orders - ${esc(cust.name)}</title><style>body{font-family:Arial;margin:28px}h1{font-size:24px}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left}th{background:#f4f4f4}@media print{@page{size:A4 landscape;margin:12mm}body{margin:0;font-size:11px}th,td{padding:5px}tr{break-inside:avoid}thead{display:table-header-group}}</style></head><body><h1>${esc(cust.name)} - orders</h1><p>${esc(cust.contact||'')} ${cust.email?'· '+esc(cust.email):''}</p><table><thead>${customerOrderHeaders}</thead><tbody>${rows||'<tr><td colspan="9">Geen orders.</td></tr>'}</tbody></table><script>setTimeout(()=>window.print(),250)<\/script></body></html>`);w.document.close();return true;
 }
 function addCustomer(){const name=prompt('Klantnaam');if(!name)return;const contact=prompt('Contactpersoon','')||'',email=prompt('E-mail klant','')||'',address=prompt('Adres','')||'',country=prompt('Land','')||'';S().customers.push({id:'cus_'+Date.now(),name,contact,email,address,country,created:iso()});persist();renderCustomers()}
 function renderQuotes(page=quotePage){if(!init())return;quotePage=Math.max(0,+page||0);const root=document.getElementById('view-quotes'),s=S(),all=s.quotes||[],p=pageInfo(all.length,quotePage);quotePage=p.page;const arr=all.slice(p.start,p.end);root.innerHTML=`<div class="toolbar"><h2>2. Offertes</h2><div class="spacer"></div><button class="btn primary" onclick="RALAB_ERP.show('calculation')">+ Nieuwe calculatie</button></div><div class="panel"><table><thead><tr><th>Klant</th><th>Product / project</th><th>Aantal</th><th>Prijs/st</th><th>Totaal</th><th>Intern gereed</th><th>Voorstel klantdatum</th><th>Status</th><th></th></tr></thead><tbody>${arr.map(q=>{const c=s.customers.find(x=>x.id===q.customerId);return`<tr><td>${esc(c?.name||'—')}</td><td><b>${esc(q.name)}</b>${q.project?'<br>'+esc(q.project):''}</td><td>${q.qty}</td><td>${euro(q.saleUnit)}</td><td>${euro(q.total)}</td><td>${esc(q.internalReady||'')}</td><td>${esc(q.communicatedDate||'')}</td><td>${esc(q.status||'concept')}</td><td><button class="btn small" onclick="RALAB_ERP.quoteOrder('${q.id}')">Akkoord → order</button></td></tr>`}).join('')||'<tr><td colspan=9>Nog geen offertes.</td></tr>'}</tbody></table>${pager(all.length,quotePage,'RALAB_ERP.renderQuotes')}</div>`}
