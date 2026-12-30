@@ -3,6 +3,7 @@
 const CFG=window.RALAB_CONFIG?.online||{};
 const STATE_KEY='ralabaster_planner_v1';
 const AUTH_EMAIL_KEY='ralabaster_admin_email';
+const inviteMode=new URLSearchParams(location.search).get('mode')==='planner-password'||['invite','recovery'].includes(new URLSearchParams(location.hash.slice(1)).get('type'));
 
 function style(){
  const s=document.createElement('style');
@@ -28,6 +29,11 @@ function gateHtml(){
  return gate;
 }
 
+function showMichaelPassword(client){
+ document.getElementById('ralabAuthGate')?.remove();
+ const gate=document.createElement('div');gate.id='ralabAuthGate';gate.innerHTML='<div class="auth-card"><h1>Welkom Michael</h1><p>Kies je eigen wachtwoord voor de rAlabaster Planner. Gebruik minimaal 12 tekens.</p><form id="michaelPasswordForm"><label for="michaelPassword">Nieuw wachtwoord</label><input id="michaelPassword" type="password" minlength="12" autocomplete="new-password" required><label for="michaelPasswordConfirm">Herhaal wachtwoord</label><input id="michaelPasswordConfirm" type="password" minlength="12" autocomplete="new-password" required><button type="submit">Wachtwoord instellen</button><div id="ralabAuthError" role="status"></div></form></div>';document.body.appendChild(gate);
+ gate.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const p=gate.querySelector('#michaelPassword').value,c=gate.querySelector('#michaelPasswordConfirm').value,err=gate.querySelector('#ralabAuthError'),btn=gate.querySelector('button');if(p!==c){err.textContent='Wachtwoorden komen niet overeen.';return;}btn.disabled=true;err.textContent='';try{const {error}=await client.auth.updateUser({password:p});if(error)throw error;location.replace('/bedrijfsontwikkeling');}catch(e){err.textContent=e.message||'Wachtwoord kon niet worden ingesteld.';btn.disabled=false;}});
+}
 function reveal(user){
  // Michael lands on his week projects; the explicit planner link bypasses the landing redirect.
  if(String(user?.email||'').toLowerCase()==='invoice@ralabaster.com' && ['/', '/index', '/index.html'].includes(location.pathname) && new URLSearchParams(location.search).get('planner')!=='1'){location.replace('/bedrijfsontwikkeling');return;}
@@ -72,7 +78,7 @@ async function boot(){
  try{
   const {data,error}=await client.auth.getSession();
   if(error)throw error;
-  if(data?.session?.user){if(await requirePlannerAdmin(client,data.session.user)){reveal(data.session.user);return}return}
+  if(data?.session?.user){if(await requirePlannerAdmin(client,data.session.user)){if(inviteMode&&String(data.session.user.email||'').toLowerCase()==='invoice@ralabaster.com'){showMichaelPassword(client);return;}reveal(data.session.user);return}return}
  }catch(e){console.error(e);bootMessage=e?.code==='CUSTOMER_SESSION'?e.message:''}
  const gate=gateHtml(),form=gate.querySelector('#ralabAuthForm'),err=gate.querySelector('#ralabAuthError'),btn=gate.querySelector('#ralabAuthSubmit');
  if(bootMessage)err.textContent=bootMessage;
