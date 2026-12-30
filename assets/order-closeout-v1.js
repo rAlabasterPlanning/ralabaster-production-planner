@@ -346,9 +346,9 @@
    const lines=o.groupLines.map(({order,amount})=>order.orderNo+' - '+order.product+' - '+amount+' stuks');
    const total=o.groupLines.reduce((sum,l)=>sum+l.amount,0);
    return {subject:'Gezamenlijke pakbon '+o.orderNo+' - '+total+' stuks',
-    body:['Beste,','','In de bijlage vindt u de gezamenlijke pakbon voor de volgende artikelen.','',...lines,'','Totaal '+total+' stuks','','Met vriendelijke groet,','rAlabaster'].join('\n')};
+    body:['Beste,','','In de bijlage vindt u de gezamenlijke pakbon voor de volgende artikelen.','',...lines,'','Totaal '+total+' stuks','','Met vriendelijke groet,',window.RALAB_ADMIN_AUTH?.mailSignature?.()||'rAlabaster'].join('\n')};
   }
-  const reference=String(o.customerReference||o.customerRef||o.reference||"").trim().replace(/\s+/g," ");const subject=`Pakbon ${o.orderNo} - ${o.product}${reference?` - ${reference}`:""}`,body=`Beste,\n\nHierbij de pakbon voor order ${o.orderNo}.\nProduct: ${o.product}${reference?`\nKlantreferentie: ${reference}`:""}\nAantal: ${num(o.completedQty)||num(o.qty)}\n\nMet vriendelijke groet,\nrAlabaster`;return {subject,body}}
+  const reference=String(o.customerReference||o.customerRef||o.reference||"").trim().replace(/\s+/g," ");const subject=`Pakbon ${o.orderNo} - ${o.product}${reference?` - ${reference}`:""}`,body=`Beste,\n\nHierbij de pakbon voor order ${o.orderNo}.\nProduct: ${o.product}${reference?`\nKlantreferentie: ${reference}`:""}\nAantal: ${num(o.completedQty)||num(o.qty)}\n\nMet vriendelijke groet,\n${window.RALAB_ADMIN_AUTH?.mailSignature?.()||'rAlabaster'}`;return {subject,body}}
  function emlBytes(o,to){
   const attachment=file(o),boundary='ralabaster_'+Date.now()+'_'+Math.random().toString(36).slice(2),{subject,body}=packingMessage(o);
   const fold=x=>x.match(/.{1,76}/g)?.join('\r\n')||'';

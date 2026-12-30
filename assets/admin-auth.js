@@ -35,6 +35,7 @@ function showMichaelPassword(client){
  gate.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const p=gate.querySelector('#michaelPassword').value,c=gate.querySelector('#michaelPasswordConfirm').value,err=gate.querySelector('#ralabAuthError'),btn=gate.querySelector('button');if(p!==c){err.textContent='Wachtwoorden komen niet overeen.';return;}btn.disabled=true;err.textContent='';try{const {error}=await client.auth.updateUser({password:p});if(error)throw error;location.replace('/bedrijfsontwikkeling');}catch(e){err.textContent=e.message||'Wachtwoord kon niet worden ingesteld.';btn.disabled=false;}});
 }
 function reveal(user){
+ window.RALAB_ADMIN_AUTH.mailSenderName=String(user?.email||'').trim().toLowerCase()==='invoice@ralabaster.com'?'Michael':'';
  // Michael lands on his week projects; the explicit planner link bypasses the landing redirect.
  if(String(user?.email||'').toLowerCase()==='invoice@ralabaster.com' && ['/', '/index', '/index.html'].includes(location.pathname) && new URLSearchParams(location.search).get('planner')!=='1'){location.replace('/bedrijfsontwikkeling');return;}
  document.documentElement.classList.remove('ralab-auth-pending');
@@ -73,7 +74,7 @@ async function boot(){
   const g=gateHtml();g.querySelector('#ralabAuthError').textContent='Login kan niet worden gestart: Supabase-configuratie ontbreekt.';return;
  }
  const client=window.supabase.createClient(CFG.supabaseUrl,CFG.supabasePublishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'ralabaster-planner-auth-v1'}});
- window.RALAB_ADMIN_AUTH={client};
+ window.RALAB_ADMIN_AUTH={client,mailSenderName:'',mailSignature(fallback='rAlabaster'){return this.mailSenderName?this.mailSenderName+'\n'+'rAlabaster':fallback;}};
  let bootMessage='';
  try{
   const {data,error}=await client.auth.getSession();
