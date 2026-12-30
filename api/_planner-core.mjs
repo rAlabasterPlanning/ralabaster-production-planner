@@ -22,6 +22,7 @@ async function rest(token,path,range='0-999',options={}){
     headers:{
       Authorization:`Bearer ${token}`,
       apikey:SUPABASE_KEY,
+      'x-ralabaster-source':'chatgpt',
       Range:range,
       'Range-Unit':'items',
       ...(options.body?{'Content-Type':'application/json'}:{}),
