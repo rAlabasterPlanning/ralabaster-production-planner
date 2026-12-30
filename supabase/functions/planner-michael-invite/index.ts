@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 const origin="https://ralabasterplanner.vercel.app", recipient="invoice@ralabaster.com", owner="info@ralabaster.com";
 const cors={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Vary":"Origin"};
-const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
+const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
 Deno.serve(async(req)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  if(req.method!=="POST")return json({error:"Alleen POST."},405);
@@ -22,10 +22,12 @@ Deno.serve(async(req)=>{
    const {data:staff,error:staffError}=await admin.from("portal_admins").select("user_id").eq("user_id",account.id).maybeSingle();if(staffError)throw staffError;if(staff)return json({ok:true,email:recipient,already_active:true,invited:false});
    return json({error:"Er bestaat al een account zonder plannerrechten. Controleer dit via Supabase voordat je toegang verleent."},409);
   }
-  const {data,error}=await admin.auth.admin.inviteUserByEmail(recipient,{redirectTo:origin+"/?mode=planner-password",data:{contact_name:"Michael"}});
+  const manual=body.mode==="manual";
+  const temporaryPassword=manual?Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,"0")).join("")+"!aA9":undefined;
+  const {data,error}=manual?await admin.auth.admin.createUser({email:recipient,password:temporaryPassword,email_confirm:true,user_metadata:{contact_name:"Michael"}}):await admin.auth.admin.inviteUserByEmail(recipient,{redirectTo:origin+"/?mode=planner-password",data:{contact_name:"Michael"}});
   if(error||!data.user)throw error||Error("Uitnodiging niet gemaakt.");
   const {error:grantError}=await admin.rpc("finalize_michael_invite",{p_user_id:data.user.id,p_actor_id:user.id});
   if(grantError)return json({error:"Uitnodiging is verstuurd, maar plannerrechten konden niet worden toegekend. Controle via Supabase nodig."},500);
-  return json({ok:true,email:recipient,invited:true,audit_recorded:true});
+  return json({ok:true,email:recipient,invited:!manual,manual,temporary_password:temporaryPassword,audit_recorded:true});
  }catch(e){return json({error:e instanceof Error?e.message:"Uitnodiging mislukt."},400);}
 });
