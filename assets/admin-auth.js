@@ -28,7 +28,9 @@ function gateHtml(){
  return gate;
 }
 
-function reveal(){
+function reveal(user){
+ // Michael lands on his week projects; the explicit planner link bypasses the landing redirect.
+ if(String(user?.email||'').toLowerCase()==='invoice@ralabaster.com' && ['/', '/index', '/index.html'].includes(location.pathname) && new URLSearchParams(location.search).get('planner')!=='1'){location.replace('/bedrijfsontwikkeling');return;}
  document.documentElement.classList.remove('ralab-auth-pending');
  document.getElementById('ralabAuthGate')?.remove();
  addLogout();
@@ -70,7 +72,7 @@ async function boot(){
  try{
   const {data,error}=await client.auth.getSession();
   if(error)throw error;
-  if(data?.session?.user){if(await requirePlannerAdmin(client,data.session.user)){reveal();return}return}
+  if(data?.session?.user){if(await requirePlannerAdmin(client,data.session.user)){reveal(data.session.user);return}return}
  }catch(e){console.error(e);bootMessage=e?.code==='CUSTOMER_SESSION'?e.message:''}
  const gate=gateHtml(),form=gate.querySelector('#ralabAuthForm'),err=gate.querySelector('#ralabAuthError'),btn=gate.querySelector('#ralabAuthSubmit');
  if(bootMessage)err.textContent=bootMessage;
