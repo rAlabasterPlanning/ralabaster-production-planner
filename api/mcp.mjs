@@ -79,7 +79,7 @@ function createServer(token){
 
   server.registerTool('preview_planner_changes',{
     title:'Plannerwijzigingen controleren',
-    description:'Maak een read-only preview voor toevoegen, wijzigen of verwijderen van orders, taken, klanten, offertes, calculaties, producten, werkplekken, onderhoud, gereedschap, kosten, personeelsafwezigheid, plannerregels en orderbevestigingen. Gebruik dit altijd vóór de uitvoertool en toon Ralph exact de oude en nieuwe waarden.',
+    description:'Maak een read-only preview voor toevoegen, wijzigen of verwijderen van orders, taken, klanten, offertes, calculaties, producten, werkplekken, onderhoud, gereedschap, kosten, personeelsafwezigheid, plannerregels en orderbevestigingen. Gebruik dit altijd vóór de uitvoertool en toon de ingelogde beheerder exact de oude en nieuwe waarden.',
     inputSchema:{actions:z.array(recordAction).min(1).max(30)},
     annotations:{readOnlyHint:true,openWorldHint:false},
   },async({actions})=>{
@@ -89,7 +89,7 @@ function createServer(token){
 
   server.registerTool('execute_confirmed_planner_changes',{
     title:'Bevestigde plannerwijzigingen uitvoeren',
-    description:'Voer exact de eerder getoonde algemene plannerwijzigingen uit en schrijf ze live naar Supabase. Alleen gebruiken na Ralphs expliciete akkoord in het huidige gesprek. Verwijderen en gestart, gereed of vastgezet werk vereisen een aparte extra bevestiging voordat allowDestructive true mag zijn. De database geeft de opgeslagen records ter controle terug.',
+    description:'Voer exact de eerder getoonde algemene plannerwijzigingen uit en schrijf ze live naar Supabase. Alleen gebruiken na de ingelogde beheerders expliciete akkoord in het huidige gesprek. Verwijderen en gestart, gereed of vastgezet werk vereisen een aparte extra bevestiging voordat allowDestructive true mag zijn. De database geeft de opgeslagen records ter controle terug.',
     inputSchema:{
       actions:z.array(recordAction).min(1).max(30),userConfirmed:z.literal(true),
       confirmationText:z.string().min(2).max(500),allowDestructive:z.boolean().optional().default(false),
@@ -98,7 +98,7 @@ function createServer(token){
   },async({actions,confirmationText,allowDestructive})=>{
     try{
       const preview=previewRecordChanges(await authoritativeSnapshot(token),actions);
-      if(preview.vereist_extra_bevestiging&&!allowDestructive)return jsonResult({fout:'Deze wijziging verwijdert gegevens of raakt beschermd werk. Vraag Ralph om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
+      if(preview.vereist_extra_bevestiging&&!allowDestructive)return jsonResult({fout:'Deze wijziging verwijdert gegevens of raakt beschermd werk. Vraag de ingelogde beheerder om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
       const applied=await executeRecordChanges(token,actions,{confirmationText,allowDestructive});
       return jsonResult({status:'uitgevoerd_en_geverifieerd',preview,resultaat:applied});
     }catch(error){return jsonResult({fout:String(error?.message||error),status:'niet_uitgevoerd'},true)}
@@ -107,7 +107,7 @@ function createServer(token){
 
   server.registerTool('preview_order_status_change',{
     title:'Orderstatus controleren',
-    description:'Maak een read-only voorstel om de status van een bestaande order te wijzigen. Gebruik dit eerst en toon de huidige en nieuwe status aan Ralph.',
+    description:'Maak een read-only voorstel om de status van een bestaande order te wijzigen. Gebruik dit eerst en toon de huidige en nieuwe status aan de ingelogde beheerder.',
     inputSchema:{orderId:z.string().min(1),status:z.string().min(1).max(80)},
     annotations:{readOnlyHint:true,openWorldHint:false},
   },async({orderId,status})=>{
@@ -117,7 +117,7 @@ function createServer(token){
 
   server.registerTool('execute_confirmed_order_status_change',{
     title:'Bevestigde orderstatus uitvoeren',
-    description:'Wijzig de orderstatus daadwerkelijk in de live Supabase planner. Alleen gebruiken nadat Ralph het getoonde voorstel expliciet heeft bevestigd. Leest de order na de write opnieuw uit en geeft de opgeslagen status terug.',
+    description:'Wijzig de orderstatus daadwerkelijk in de live Supabase planner. Alleen gebruiken nadat de ingelogde beheerder het getoonde voorstel expliciet heeft bevestigd. Leest de order na de write opnieuw uit en geeft de opgeslagen status terug.',
     inputSchema:{
       orderId:z.string().min(1),
       status:z.string().min(1).max(80),
@@ -137,7 +137,7 @@ function createServer(token){
 
   server.registerTool('preview_task_changes',{
     title:'Taakwijzigingen controleren',
-    description:'Controleer en toon een concept voor taken toevoegen, verwijderen, bijwerken of direct achter elkaar koppelen. Deze stap schrijft niets. Toon de volledige preview aan Ralph en vraag daarna expliciet of die exact zo uitgevoerd mag worden.',
+    description:'Controleer en toon een concept voor taken toevoegen, verwijderen, bijwerken of direct achter elkaar koppelen. Deze stap schrijft niets. Toon de volledige preview aan de ingelogde beheerder en vraag daarna expliciet of die exact zo uitgevoerd mag worden.',
     inputSchema:{actions:z.array(taskAction).min(1).max(20)},
     annotations:{readOnlyHint:true,openWorldHint:false},
   },async({actions})=>{
@@ -147,18 +147,18 @@ function createServer(token){
 
   server.registerTool('execute_confirmed_task_changes',{
     title:'Bevestigde taakwijzigingen uitvoeren',
-    description:'Voer exact de eerder getoonde taakwijzigingen uit. Roep dit alleen aan nadat Ralph in het huidige gesprek het volledige concept expliciet heeft bevestigd. Als gestart, gereed of vastgezet werk wordt geraakt, moet je dat apart benoemen en een tweede expliciete bevestiging vragen voordat allowProtectedTasks waar mag zijn. Iedere uitvoering wordt in de planner gelogd.',
+    description:'Voer exact de eerder getoonde taakwijzigingen uit. Roep dit alleen aan nadat de ingelogde beheerder in het huidige gesprek het volledige concept expliciet heeft bevestigd. Als gestart, gereed of vastgezet werk wordt geraakt, moet je dat apart benoemen en een tweede expliciete bevestiging vragen voordat allowProtectedTasks waar mag zijn. Iedere uitvoering wordt in de planner gelogd.',
     inputSchema:{
       actions:z.array(taskAction).min(1).max(20),
-      userConfirmed:z.literal(true).describe('Alleen true nadat Ralph het getoonde concept expliciet heeft bevestigd.'),
-      confirmationText:z.string().min(2).max(500).describe('De woorden waarmee Ralph bevestigde.'),
+      userConfirmed:z.literal(true).describe('Alleen true nadat de ingelogde beheerder het getoonde concept expliciet heeft bevestigd.'),
+      confirmationText:z.string().min(2).max(500).describe('De woorden waarmee de ingelogde beheerder bevestigde.'),
       allowProtectedTasks:z.boolean().optional().default(false).describe('Alleen true na aparte bevestiging voor gestart, gereed of vastgezet werk.'),
     },
     annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
   },async({actions,confirmationText,allowProtectedTasks})=>{
     try{
       const preview=previewTaskChanges(await authoritativeSnapshot(token),actions);
-      if(preview.vereist_extra_bevestiging&&!allowProtectedTasks)return jsonResult({fout:'Deze wijziging raakt gestart, gereed of vastgezet werk. Benoem de taken en vraag Ralph om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
+      if(preview.vereist_extra_bevestiging&&!allowProtectedTasks)return jsonResult({fout:'Deze wijziging raakt gestart, gereed of vastgezet werk. Benoem de taken en vraag de ingelogde beheerder om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
       const applied=await executeTaskChanges(token,actions,{confirmationText,allowProtected:allowProtectedTasks});
       return jsonResult({status:'uitgevoerd',resultaat:applied,controle:preview});
     }catch(error){return jsonResult({fout:String(error?.message||error),status:'niet_uitgevoerd'},true)}
@@ -167,7 +167,7 @@ function createServer(token){
 
   server.registerTool('preview_schedule_changes',{
     title:'Planning controleren',
-    description:'Maak een read-only concept om bestaande taken in te plannen, te verplaatsen of te ontplannen. Controleert actuele taak-ID’s en blokkeert overlappingen op dezelfde medewerker of machine. Toon de preview en eventuele conflicten aan Ralph voordat je iets uitvoert.',
+    description:'Maak een read-only concept om bestaande taken in te plannen, te verplaatsen of te ontplannen. Controleert actuele taak-ID’s en blokkeert overlappingen op dezelfde medewerker of machine. Toon de preview en eventuele conflicten aan de ingelogde beheerder voordat je iets uitvoert.',
     inputSchema:{actions:z.array(scheduleAction).min(1).max(30)},
     annotations:{readOnlyHint:true,openWorldHint:false},
   },async({actions})=>{
@@ -177,7 +177,7 @@ function createServer(token){
 
   server.registerTool('execute_confirmed_schedule_changes',{
     title:'Bevestigde planning uitvoeren',
-    description:'Schrijf exact de eerder getoonde planning naar de live planner. Alleen gebruiken nadat Ralph het volledige planningsconcept in het huidige gesprek expliciet heeft bevestigd. De server controleert opnieuw op medewerker- en machineconflicten. Voor gestart of gereed werk is een aparte extra bevestiging nodig.',
+    description:'Schrijf exact de eerder getoonde planning naar de live planner. Alleen gebruiken nadat de ingelogde beheerder het volledige planningsconcept in het huidige gesprek expliciet heeft bevestigd. De server controleert opnieuw op medewerker- en machineconflicten. Voor gestart of gereed werk is een aparte extra bevestiging nodig.',
     inputSchema:{
       actions:z.array(scheduleAction).min(1).max(30),
       userConfirmed:z.literal(true),
@@ -189,7 +189,7 @@ function createServer(token){
     try{
       const preview=previewScheduleChanges(await authoritativeSnapshot(token),actions);
       if(preview.conflicten.length)return jsonResult({fout:'Planning bevat medewerker- of machineconflicten. Los deze eerst op.',...preview,status:'niet_uitgevoerd'},true);
-      if(preview.vereist_extra_bevestiging&&!allowProtectedTasks)return jsonResult({fout:'Deze planning raakt gestart of gereed werk. Benoem de taken en vraag Ralph om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
+      if(preview.vereist_extra_bevestiging&&!allowProtectedTasks)return jsonResult({fout:'Deze planning raakt gestart of gereed werk. Benoem de taken en vraag de ingelogde beheerder om een aparte extra bevestiging.',...preview,status:'niet_uitgevoerd'},true);
       const applied=await executeScheduleChanges(token,actions,{confirmationText,allowProtected:allowProtectedTasks});
       return jsonResult({status:'uitgevoerd_en_geverifieerd',resultaat:applied.resultaat,verificatie:applied.verificatie,controle:preview});
     }catch(error){
